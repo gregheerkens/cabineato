@@ -58,6 +58,12 @@ export function getFlatDimensions(component: Component): { width: number; height
     case 'back_stretcher':
       return { width: dimX, height: dimY };
 
+    case 'door_slab':
+      return { width: dimX, height: dimY };
+
+    case 'front_stretcher':
+      return { width: dimX, height: dimY };
+
     default: {
       const dims = [dimX, dimY, dimZ].sort((a, b) => b - a);
       return { width: dims[0], height: dims[1] };

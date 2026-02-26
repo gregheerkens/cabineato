@@ -30,7 +30,7 @@ export interface HoleFeature {
   /** Position [x, y] relative to component origin */
   pos: Vector2;
   /** Purpose of the hole for layer assignment */
-  purpose?: 'shelf_pin' | 'assembly' | 'hardware' | 'drawer_pull' | 'shelf_runner';
+  purpose?: 'shelf_pin' | 'assembly' | 'hardware' | 'drawer_pull' | 'shelf_runner' | 'hinge';
 }
 
 /** A countersunk hole for assembly screws */
@@ -60,7 +60,7 @@ export interface SlotFeature {
   /** Path defining the slot centerline */
   path: Vector2[];
   /** Purpose of the slot */
-  purpose?: 'back_panel' | 'fixed_shelf' | 'drawer_bottom' | 'carcass_joint';
+  purpose?: 'back_panel' | 'fixed_shelf' | 'drawer_bottom' | 'carcass_joint' | 'door_pull';
 }
 
 /** A rectangular notch (like toe kick) cut from a component */
@@ -113,7 +113,9 @@ export type ComponentRole =
   | 'drawer_bottom'
   | 'toe_kick_panel'
   | 'runner_strip'
-  | 'back_stretcher';
+  | 'back_stretcher'
+  | 'door_slab'
+  | 'front_stretcher';
 
 /**
  * Component - Atomic unit representing a single panel/part
@@ -326,6 +328,83 @@ export interface ToeKickConfig {
 }
 
 // ============================================================================
+// Door Configuration
+// ============================================================================
+
+/** Door hinge side */
+export type DoorHanding = 'left' | 'right';
+
+/** Door undercut handle edge */
+export type DoorUndercutEdge =
+  | 'top'
+  | 'bottom'
+  | 'hinge_opposite'
+  | 'top_corner_vertical'
+  | 'top_corner_horizontal'
+  | 'bottom_corner_vertical'
+  | 'bottom_corner_horizontal';
+
+/** Euro hinge boring configuration */
+export interface DoorHingeConfig {
+  /** Number of hinges per door (2 or 3) */
+  count: number;
+  /** Cup bore diameter in mm (35mm standard) */
+  cupDiameter: number;
+  /** Cup bore depth in mm (11.5mm standard) */
+  cupDepth: number;
+  /** Distance from top/bottom edge to hinge center in mm */
+  edgeOffset: number;
+  /** Mounting plate pilot hole diameter in mm */
+  plateHoleDiameter: number;
+}
+
+/** Door undercut finger pull groove configuration */
+export interface DoorUndercutConfig {
+  /** Whether to generate undercut groove */
+  enabled: boolean;
+  /** Which edge gets the groove */
+  edge: DoorUndercutEdge;
+  /** Cutaway length along the edge in mm (e.g. 152 = 6") */
+  length: number;
+  /** Cutaway width inward from the edge in mm (e.g. 51 = 2") */
+  width: number;
+  /** Cutaway depth into back face in mm (e.g. half material thickness) */
+  depth: number;
+}
+
+/** Door configuration */
+export interface DoorConfig {
+  /** Whether to generate doors */
+  enabled: boolean;
+  /** Number of doors (1 or 2) */
+  count: 1 | 2;
+  /** Single door: which side is hinged. Pair: ignored */
+  handing: DoorHanding;
+  /** Full overlay amount in mm */
+  overlayAmount: number;
+  /** Euro hinge configuration */
+  hinges: DoorHingeConfig;
+  /** Undercut finger pull configuration */
+  undercut: DoorUndercutConfig;
+}
+
+// ============================================================================
+// Front Stretcher Configuration
+// ============================================================================
+
+/** Front stretcher configuration for door stop rails */
+export interface FrontStretcherConfig {
+  /** Whether to include front stretchers */
+  enabled: boolean;
+  /** Include top stretcher */
+  top: boolean;
+  /** Include bottom stretcher */
+  bottom: boolean;
+  /** Rail height in mm */
+  height: number;
+}
+
+// ============================================================================
 // Back Stretcher Configuration
 // ============================================================================
 
@@ -391,9 +470,11 @@ export interface AssemblyConfig {
   features: {
     shelves: ShelfConfig;
     drawers: DrawerConfig;
+    doors: DoorConfig;
     toeKick: ToeKickConfig;
     carcassJoint: CarcassJointConfig;
     backStretchers: BackStretcherConfig;
+    frontStretchers: FrontStretcherConfig;
   };
   /** Pre-drill configurations */
   predrills: {

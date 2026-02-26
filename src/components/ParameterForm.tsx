@@ -14,6 +14,12 @@ import type {
   CarcassJointType,
   DrawerRunnerMode,
   DrawerPullType,
+  DoorHanding,
+  DoorUndercutEdge,
+  DoorHingeConfig,
+  DoorUndercutConfig,
+  DoorConfig,
+  FrontStretcherConfig,
   AdjustableShelfConfig,
   FixedShelfConfig,
   ShelfRunnerConfig,
@@ -270,6 +276,60 @@ export function ParameterForm({
         features: {
           ...config.features,
           backStretchers: { ...config.features.backStretchers, ...updates },
+        },
+      });
+    },
+    [config.features, updateConfig]
+  );
+
+  const updateDoors = useCallback(
+    (updates: Partial<DoorConfig>) => {
+      updateConfig({
+        features: {
+          ...config.features,
+          doors: { ...config.features.doors, ...updates },
+        },
+      });
+    },
+    [config.features, updateConfig]
+  );
+
+  const updateDoorHinges = useCallback(
+    (updates: Partial<DoorHingeConfig>) => {
+      updateConfig({
+        features: {
+          ...config.features,
+          doors: {
+            ...config.features.doors,
+            hinges: { ...config.features.doors.hinges, ...updates },
+          },
+        },
+      });
+    },
+    [config.features, updateConfig]
+  );
+
+  const updateDoorUndercut = useCallback(
+    (updates: Partial<DoorUndercutConfig>) => {
+      updateConfig({
+        features: {
+          ...config.features,
+          doors: {
+            ...config.features.doors,
+            undercut: { ...config.features.doors.undercut, ...updates },
+          },
+        },
+      });
+    },
+    [config.features, updateConfig]
+  );
+
+  const updateFrontStretchers = useCallback(
+    (updates: Partial<FrontStretcherConfig>) => {
+      updateConfig({
+        features: {
+          ...config.features,
+          frontStretchers: { ...config.features.frontStretchers, ...updates },
         },
       });
     },
@@ -575,6 +635,188 @@ export function ParameterForm({
         )}
       </Section>
 
+      {/* Front Stretchers Section */}
+      <Section title="Front Stretchers" defaultOpen={false}>
+        <Toggle
+          label="Enable Front Stretchers"
+          checked={config.features.frontStretchers.enabled}
+          onChange={(v) => updateFrontStretchers({ enabled: v })}
+        />
+        <p className="text-xs text-gray-500 -mt-2">
+          Horizontal rails at the front for door stops and reinforcement
+        </p>
+        {config.features.frontStretchers.enabled && (
+          <div className="space-y-4 mt-4">
+            <div className="grid grid-cols-2 gap-4">
+              <Toggle
+                label="Top Stretcher"
+                checked={config.features.frontStretchers.top}
+                onChange={(v) => updateFrontStretchers({ top: v })}
+              />
+              <Toggle
+                label="Bottom Stretcher"
+                checked={config.features.frontStretchers.bottom}
+                onChange={(v) => updateFrontStretchers({ bottom: v })}
+              />
+            </div>
+            <NumberInput
+              label="Stretcher Height"
+              value={config.features.frontStretchers.height}
+              onChange={(v) => updateFrontStretchers({ height: v })}
+              min={25}
+              max={150}
+              showImperial={showImperial}
+            />
+          </div>
+        )}
+      </Section>
+
+      {/* Doors Section */}
+      <Section title="Doors" defaultOpen={false}>
+        <Toggle
+          label="Enable Doors"
+          checked={config.features.doors.enabled}
+          onChange={(v) => {
+            const next = { ...config };
+            const nextFeatures = { ...next.features };
+            nextFeatures.doors = { ...nextFeatures.doors, enabled: v };
+            // Mutual exclusion: disable drawers when enabling doors
+            if (v) {
+              nextFeatures.drawers = { ...nextFeatures.drawers, enabled: false };
+            }
+            onChange({ ...next, features: nextFeatures });
+          }}
+        />
+        <p className="text-xs text-gray-500 -mt-2">
+          Slab doors with euro hinge boring. Mutually exclusive with drawers.
+        </p>
+        {config.features.doors.enabled && (
+          <div className="space-y-4 mt-4">
+            <div className="grid grid-cols-2 gap-4">
+              <SelectInput
+                label="Door Count"
+                value={String(config.features.doors.count)}
+                onChange={(v) => updateDoors({ count: Number(v) as 1 | 2 })}
+                options={[
+                  { value: '1', label: 'Single Door' },
+                  { value: '2', label: 'Pair (Split)' },
+                ]}
+              />
+              {config.features.doors.count === 1 && (
+                <SelectInput
+                  label="Hinge Side"
+                  value={config.features.doors.handing}
+                  onChange={(v) => updateDoors({ handing: v as DoorHanding })}
+                  options={[
+                    { value: 'left', label: 'Left' },
+                    { value: 'right', label: 'Right' },
+                  ]}
+                />
+              )}
+            </div>
+            <NumberInput
+              label="Overlay Amount"
+              value={config.features.doors.overlayAmount}
+              onChange={(v) => updateDoors({ overlayAmount: v })}
+              min={0}
+              max={25}
+              step={0.5}
+              showImperial={showImperial}
+            />
+
+            {/* Euro Hinges */}
+            <div className="border-t pt-4">
+              <h4 className="text-sm font-medium text-gray-600 mb-3">Euro Hinges</h4>
+              <div className="grid grid-cols-2 gap-4">
+                <SelectInput
+                  label="Hinges Per Door"
+                  value={String(config.features.doors.hinges.count)}
+                  onChange={(v) => updateDoorHinges({ count: Number(v) })}
+                  options={[
+                    { value: '2', label: '2 Hinges' },
+                    { value: '3', label: '3 Hinges' },
+                  ]}
+                />
+                <NumberInput
+                  label="Edge Offset"
+                  value={config.features.doors.hinges.edgeOffset}
+                  onChange={(v) => updateDoorHinges({ edgeOffset: v })}
+                  min={50}
+                  max={200}
+                  showImperial={showImperial}
+                />
+              </div>
+              <div className="mt-3">
+                <NumberInput
+                  label="Cup Diameter"
+                  value={config.features.doors.hinges.cupDiameter}
+                  onChange={(v) => updateDoorHinges({ cupDiameter: v })}
+                  min={25}
+                  max={40}
+                  step={0.5}
+                  showImperial={showImperial}
+                />
+              </div>
+            </div>
+
+            {/* Undercut Handle */}
+            <div className="border-t pt-4">
+              <h4 className="text-sm font-medium text-gray-600 mb-3">Undercut Handle</h4>
+              <Toggle
+                label="Enable Undercut"
+                checked={config.features.doors.undercut.enabled}
+                onChange={(v) => updateDoorUndercut({ enabled: v })}
+              />
+              {config.features.doors.undercut.enabled && (
+                <div className="space-y-3 mt-3">
+                  <SelectInput
+                    label="Edge"
+                    value={config.features.doors.undercut.edge}
+                    onChange={(v) => updateDoorUndercut({ edge: v as DoorUndercutEdge })}
+                    options={[
+                      { value: 'top', label: 'Top (centered)' },
+                      { value: 'bottom', label: 'Bottom (centered)' },
+                      { value: 'hinge_opposite', label: 'Hinge-Opposite (centered)' },
+                      { value: 'top_corner_vertical', label: 'Top Corner (vertical)' },
+                      { value: 'top_corner_horizontal', label: 'Top Corner (horizontal)' },
+                      { value: 'bottom_corner_vertical', label: 'Bottom Corner (vertical)' },
+                      { value: 'bottom_corner_horizontal', label: 'Bottom Corner (horizontal)' },
+                    ]}
+                  />
+                  <div className="grid grid-cols-2 gap-4">
+                    <NumberInput
+                      label="Cutaway Length"
+                      value={config.features.doors.undercut.length}
+                      onChange={(v) => updateDoorUndercut({ length: v })}
+                      min={50}
+                      max={300}
+                      showImperial={showImperial}
+                    />
+                    <NumberInput
+                      label="Cutaway Width"
+                      value={config.features.doors.undercut.width}
+                      onChange={(v) => updateDoorUndercut({ width: v })}
+                      min={20}
+                      max={100}
+                      showImperial={showImperial}
+                    />
+                  </div>
+                  <NumberInput
+                    label="Pocket Depth"
+                    value={config.features.doors.undercut.depth}
+                    onChange={(v) => updateDoorUndercut({ depth: v })}
+                    min={3}
+                    max={15}
+                    step={0.5}
+                    showImperial={showImperial}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </Section>
+
       {/* Back Panel Section */}
       <Section title="Back Panel">
         <SelectInput
@@ -739,6 +981,10 @@ export function ParameterForm({
               features: {
                 ...config.features,
                 drawers: { ...config.features.drawers, enabled: v },
+                // Mutual exclusion: disable doors when enabling drawers
+                doors: v
+                  ? { ...config.features.doors, enabled: false }
+                  : config.features.doors,
               },
               predrills: { ...config.predrills },
             };
@@ -752,6 +998,9 @@ export function ParameterForm({
             onChange(next);
           }}
         />
+        <p className="text-xs text-gray-500 -mt-2">
+          Mutually exclusive with doors.
+        </p>
         {config.features.drawers.enabled && (
           <div className="space-y-4 mt-4">
             <div className="grid grid-cols-2 gap-4">

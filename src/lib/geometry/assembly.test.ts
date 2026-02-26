@@ -50,6 +50,10 @@ function createTestConfig(overrides: Partial<AssemblyConfig> = {}): AssemblyConf
         ...DEFAULT_ASSEMBLY_CONFIG.features.drawers,
         ...(overrides.features?.drawers || {}),
       },
+      doors: {
+        ...DEFAULT_ASSEMBLY_CONFIG.features.doors,
+        ...(overrides.features?.doors || {}),
+      },
       toeKick: {
         ...DEFAULT_ASSEMBLY_CONFIG.features.toeKick,
         ...(overrides.features?.toeKick || {}),
@@ -61,6 +65,10 @@ function createTestConfig(overrides: Partial<AssemblyConfig> = {}): AssemblyConf
       backStretchers: {
         ...DEFAULT_ASSEMBLY_CONFIG.features.backStretchers,
         ...(overrides.features?.backStretchers || {}),
+      },
+      frontStretchers: {
+        ...DEFAULT_ASSEMBLY_CONFIG.features.frontStretchers,
+        ...(overrides.features?.frontStretchers || {}),
       },
     },
   };

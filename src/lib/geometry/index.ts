@@ -58,6 +58,23 @@ export {
   type DrawerBoxDimensions,
 } from './drawers';
 
+// Door generation
+export {
+  generateDoors,
+  generateDoorSlab,
+  generateDoorHingeHoles,
+  generateDoorUndercut,
+  generateSidePanelHingePlateHoles,
+  calculateDoorDimensions,
+  validateDoorConfig,
+} from './doors';
+
+// Front stretcher generation
+export {
+  generateFrontStretchers,
+  generateStretcherAttachmentHoles,
+} from './carcass';
+
 // Dogbone fillets
 export {
   calculateDogboneCenter,

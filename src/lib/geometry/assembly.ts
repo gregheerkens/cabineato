@@ -25,6 +25,7 @@ import {
   generateRightSidePanel,
   generateToeKickPanel,
   generateBackStretchers,
+  generateFrontStretchers,
 } from './carcass';
 
 import {
@@ -47,6 +48,12 @@ import {
   generateDrawers,
   validateDrawerConfig,
 } from './drawers';
+
+import {
+  generateDoors,
+  generateSidePanelHingePlateHoles,
+  validateDoorConfig,
+} from './doors';
 
 /** Current version of the assembly builder */
 const BUILDER_VERSION = '0.1.0';
@@ -80,6 +87,9 @@ export function validateConfig(config: AssemblyConfig): ValidationResult {
 
   // Validate drawers
   errors.push(...validateDrawerConfig(config));
+
+  // Validate doors
+  errors.push(...validateDoorConfig(config));
 
   // Check for conflicting features
   const shelvesEnabled = ('adjustable' in config.features.shelves)
@@ -140,6 +150,10 @@ export function buildAssembly(config: AssemblyConfig): Assembly {
   const stretcherComponents = generateBackStretchers(config);
   components.push(...stretcherComponents);
 
+  // 2d. Generate front stretchers (if any)
+  const frontStretcherComponents = generateFrontStretchers(config);
+  components.push(...frontStretcherComponents);
+
   // 3. Generate adjustable shelves
   const shelves = generateShelves(config);
   components.push(...shelves);
@@ -147,6 +161,10 @@ export function buildAssembly(config: AssemblyConfig): Assembly {
   // 4. Generate drawers
   const drawerComponents = generateDrawers(config);
   components.push(...drawerComponents);
+
+  // 5. Generate doors
+  const doorComponents = generateDoors(config);
+  components.push(...doorComponents);
 
   // Calculate interior bounds
   const interiorBounds = calculateInteriorBounds(config);
@@ -229,6 +247,25 @@ function generateCarcassWithFeatures(config: AssemblyConfig): Component[] {
     };
   }
 
+  // Add hinge mounting plate holes if doors enabled
+  if (config.features.doors.enabled) {
+    const leftHingeHoles = generateSidePanelHingePlateHoles(config, 'left');
+    const rightHingeHoles = generateSidePanelHingePlateHoles(config, 'right');
+
+    if (leftHingeHoles.length > 0) {
+      leftPanel = {
+        ...leftPanel,
+        features: [...leftPanel.features, ...leftHingeHoles],
+      };
+    }
+    if (rightHingeHoles.length > 0) {
+      rightPanel = {
+        ...rightPanel,
+        features: [...rightPanel.features, ...rightHingeHoles],
+      };
+    }
+  }
+
   // Add back panel dados if inset back
   if (requiresDados(config)) {
     const leftDado = generateBackPanelDado(config, 'left');
@@ -309,6 +346,10 @@ export function recalculateAssembly(
         ...assembly.config.features.drawers,
         ...(newConfig.features?.drawers || {}),
       },
+      doors: {
+        ...assembly.config.features.doors,
+        ...(newConfig.features?.doors || {}),
+      },
       toeKick: {
         ...assembly.config.features.toeKick,
         ...(newConfig.features?.toeKick || {}),
@@ -320,6 +361,10 @@ export function recalculateAssembly(
       backStretchers: {
         ...assembly.config.features.backStretchers,
         ...(newConfig.features?.backStretchers || {}),
+      },
+      frontStretchers: {
+        ...assembly.config.features.frontStretchers,
+        ...(newConfig.features?.frontStretchers || {}),
       },
     },
   };

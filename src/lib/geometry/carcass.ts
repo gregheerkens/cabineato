@@ -420,6 +420,10 @@ export function generateLeftSidePanel(config: AssemblyConfig): Component {
   );
   panelFeatures.push(...slidePredrills);
 
+  // Add stretcher attachment holes
+  const stretcherHoles = generateStretcherAttachmentHoles(config);
+  panelFeatures.push(...stretcherHoles);
+
   return {
     id: generateId('side_panel_left'),
     label: 'Left Side Panel',
@@ -484,6 +488,10 @@ export function generateRightSidePanel(config: AssemblyConfig): Component {
     panelDepth
   );
   panelFeatures.push(...slidePredrills);
+
+  // Add stretcher attachment holes
+  const stretcherHoles = generateStretcherAttachmentHoles(config);
+  panelFeatures.push(...stretcherHoles);
 
   // Position: at the right edge of the cabinet
   const posX = w - thickness;
@@ -627,6 +635,102 @@ export function generateBackStretchers(config: AssemblyConfig): Component[] {
       id: generateId('back_stretcher_bottom'),
       label: 'Back Stretcher (Bottom)',
       role: 'back_stretcher',
+      dimensions: [stretcherWidth, stretcherHeight, thickness],
+      position: [thickness, toeKickHeight + thickness, posZ],
+      rotation: [0, 0, 0],
+      features: [],
+      layer: 'OUTSIDE_CUT',
+      materialThickness: thickness,
+    });
+  }
+
+  return components;
+}
+
+/**
+ * Generate pilot holes through a side panel for screwing into stretcher ends.
+ *
+ * Positioned at thickness/2 from the face — centered on the stretcher material,
+ * which sits flush (or barely inset) from the front/back faces.
+ */
+export function generateStretcherAttachmentHoles(config: AssemblyConfig): HoleFeature[] {
+  const { globalBounds, material, features } = config;
+  const { h, d } = globalBounds;
+  const thickness = material.thickness;
+  const toeKickHeight = features.toeKick.enabled ? features.toeKick.height : 0;
+  const PILOT_DIAMETER = 3;
+
+  const holes: HoleFeature[] = [];
+
+  if (features.frontStretchers.enabled) {
+    const sh = features.frontStretchers.height;
+    // Front stretcher is at Z=0; screw center = thickness/2 from front face
+    const frontX = thickness / 2;
+
+    if (features.frontStretchers.top) {
+      const stretcherCenterY = h - thickness - sh / 2;
+      holes.push({ type: 'hole', diameter: PILOT_DIAMETER, depth: 0, pos: [frontX, stretcherCenterY], purpose: 'assembly' });
+    }
+    if (features.frontStretchers.bottom) {
+      const stretcherCenterY = toeKickHeight + thickness + sh / 2;
+      holes.push({ type: 'hole', diameter: PILOT_DIAMETER, depth: 0, pos: [frontX, stretcherCenterY], purpose: 'assembly' });
+    }
+  }
+
+  if (features.backStretchers.enabled) {
+    const sh = features.backStretchers.height;
+    // Back stretcher sits at Z = d - thickness; screw center = d - thickness/2 from front
+    const backX = d - thickness / 2;
+
+    if (features.backStretchers.top) {
+      const stretcherCenterY = h - thickness - sh / 2;
+      holes.push({ type: 'hole', diameter: PILOT_DIAMETER, depth: 0, pos: [backX, stretcherCenterY], purpose: 'assembly' });
+    }
+    if (features.backStretchers.bottom) {
+      const stretcherCenterY = toeKickHeight + thickness + sh / 2;
+      holes.push({ type: 'hole', diameter: PILOT_DIAMETER, depth: 0, pos: [backX, stretcherCenterY], purpose: 'assembly' });
+    }
+  }
+
+  return holes;
+}
+
+/**
+ * Generate front stretcher components
+ *
+ * Carbon copy of generateBackStretchers positioned at Z=0 (front face).
+ * Used as door stops and for structural reinforcement.
+ */
+export function generateFrontStretchers(config: AssemblyConfig): Component[] {
+  const { globalBounds, material, features } = config;
+  if (!features.frontStretchers.enabled) return [];
+
+  const thickness = material.thickness;
+  const stretcherWidth = globalBounds.w - 2 * thickness;
+  const stretcherHeight = features.frontStretchers.height;
+  const posZ = 0;
+  const toeKickHeight = features.toeKick.enabled ? features.toeKick.height : 0;
+  const components: Component[] = [];
+
+  if (features.frontStretchers.top) {
+    components.push({
+      id: 'front_stretcher_top',
+      label: 'Front Stretcher (Top)',
+      role: 'front_stretcher',
+      dimensions: [stretcherWidth, stretcherHeight, thickness],
+      position: [thickness, globalBounds.h - thickness - stretcherHeight, posZ],
+      rotation: [0, 0, 0],
+      features: [],
+      layer: 'OUTSIDE_CUT',
+      materialThickness: thickness,
+    });
+  }
+
+  if (features.frontStretchers.bottom) {
+    components.push({
+      id: 'front_stretcher_bottom',
+      label: 'Front Stretcher (Bottom)',
+      role: 'front_stretcher',
       dimensions: [stretcherWidth, stretcherHeight, thickness],
       position: [thickness, toeKickHeight + thickness, posZ],
       rotation: [0, 0, 0],

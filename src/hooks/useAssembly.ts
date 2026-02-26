@@ -93,6 +93,10 @@ export function useAssembly(
           ...prev.features.drawers,
           ...(updates.features?.drawers || {}),
         },
+        doors: {
+          ...prev.features.doors,
+          ...(updates.features?.doors || {}),
+        },
         toeKick: {
           ...prev.features.toeKick,
           ...(updates.features?.toeKick || {}),
@@ -104,6 +108,10 @@ export function useAssembly(
         backStretchers: {
           ...prev.features.backStretchers,
           ...(updates.features?.backStretchers || {}),
+        },
+        frontStretchers: {
+          ...prev.features.frontStretchers,
+          ...(updates.features?.frontStretchers || {}),
         },
       },
     }));

@@ -32,6 +32,8 @@ const ROLE_COLORS: Record<ComponentRole, string> = {
   toe_kick_panel: '#A0522D',     // Sienna
   runner_strip: '#CD853F',       // Peru
   back_stretcher: '#A0522D',    // Sienna
+  door_slab: '#CD853F',         // Peru
+  front_stretcher: '#A0522D',   // Sienna
 };
 
 /**
@@ -136,6 +138,10 @@ function AssemblyView({
         return [0, 0, -offset * 0.3];
       case 'back_stretcher':
         return [0, 0, offset];
+      case 'door_slab':
+        return [0, 0, -offset];
+      case 'front_stretcher':
+        return [0, 0, -offset];
       default:
         return [0, 0, 0];
     }

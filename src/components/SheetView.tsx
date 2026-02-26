@@ -34,6 +34,8 @@ const ROLE_COLORS: Record<ComponentRole, string> = {
   toe_kick_panel: '#A0522D',   // sienna
   runner_strip: '#f97316',     // orange
   back_stretcher: '#22c55e',   // green
+  door_slab: '#ec4899',       // pink
+  front_stretcher: '#22c55e', // green
 };
 
 function getPartColor(role: ComponentRole): string {

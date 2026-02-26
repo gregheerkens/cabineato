@@ -18,6 +18,10 @@ import type {
   ShelfRunnerConfig,
   DrawerConfig,
   DrawerPullConfig,
+  DoorConfig,
+  DoorHingeConfig,
+  DoorUndercutConfig,
+  FrontStretcherConfig,
   ToeKickConfig,
   CarcassJointConfig,
   BackStretcherConfig,
@@ -44,6 +48,14 @@ export const SYSTEM_32 = {
   REAR_SETBACK: 37,
   /** Minimum distance from top/bottom to first hole in mm */
   VERTICAL_MARGIN: 50,
+  /**
+   * Peg socket bore diameter on shelves in mm.
+   * 8mm gives 1.5mm clearance around a 5mm pin — generous enough that
+   * the shelf drops in without fussy alignment.
+   */
+  PEG_SOCKET_DIAMETER: 8,
+  /** Peg socket bore depth on shelves in mm. */
+  PEG_SOCKET_DEPTH: 6,
 } as const;
 
 // ============================================================================
@@ -227,6 +239,51 @@ export const BACK_STRETCHER_DEFAULTS = {
 } as const;
 
 // ============================================================================
+// Euro Hinge Constants
+// ============================================================================
+
+export const EURO_HINGE_DEFAULTS = {
+  /** Standard euro hinge cup diameter in mm */
+  CUP_DIAMETER: 35,
+  /** Standard cup bore depth in mm */
+  CUP_DEPTH: 11.5,
+  /** Distance from door top/bottom edge to hinge center in mm */
+  EDGE_OFFSET: 80,
+  /** Distance from door edge to cup center in mm (euro standard) */
+  SIDE_OFFSET: 22.5,
+  /** Mounting plate pilot hole diameter in mm */
+  PLATE_HOLE_DIAMETER: 3,
+  /** Distance between mounting plate screw holes in mm */
+  PLATE_SCREW_SPACING: 32,
+} as const;
+
+// ============================================================================
+// Door Constants
+// ============================================================================
+
+export const DOOR_DEFAULTS = {
+  /** Full overlay amount in mm */
+  FULL_OVERLAY: 19,
+  /** Gap between paired doors in mm */
+  DOOR_GAP: 3,
+  /** Default undercut length along edge (~6") in mm */
+  UNDERCUT_LENGTH: 152,
+  /** Default undercut width from edge (~2") in mm */
+  UNDERCUT_WIDTH: 51,
+  /** Default undercut depth (half of 18mm material) in mm */
+  UNDERCUT_DEPTH: 9,
+} as const;
+
+// ============================================================================
+// Front Stretcher Constants
+// ============================================================================
+
+export const FRONT_STRETCHER_DEFAULTS = {
+  /** Default stretcher rail height in mm */
+  HEIGHT: 75,
+} as const;
+
+// ============================================================================
 // Assembly Tolerances
 // ============================================================================
 
@@ -351,6 +408,42 @@ export const DEFAULT_BACK_STRETCHERS: BackStretcherConfig = {
   height: BACK_STRETCHER_DEFAULTS.HEIGHT,
 };
 
+/** Default door hinge configuration */
+export const DEFAULT_DOOR_HINGES: DoorHingeConfig = {
+  count: 2,
+  cupDiameter: EURO_HINGE_DEFAULTS.CUP_DIAMETER,
+  cupDepth: EURO_HINGE_DEFAULTS.CUP_DEPTH,
+  edgeOffset: EURO_HINGE_DEFAULTS.EDGE_OFFSET,
+  plateHoleDiameter: EURO_HINGE_DEFAULTS.PLATE_HOLE_DIAMETER,
+};
+
+/** Default door undercut configuration */
+export const DEFAULT_DOOR_UNDERCUT: DoorUndercutConfig = {
+  enabled: false,
+  edge: 'top',
+  length: DOOR_DEFAULTS.UNDERCUT_LENGTH,
+  width: DOOR_DEFAULTS.UNDERCUT_WIDTH,
+  depth: DOOR_DEFAULTS.UNDERCUT_DEPTH,
+};
+
+/** Default door configuration */
+export const DEFAULT_DOORS: DoorConfig = {
+  enabled: false,
+  count: 1,
+  handing: 'left',
+  overlayAmount: DOOR_DEFAULTS.FULL_OVERLAY,
+  hinges: DEFAULT_DOOR_HINGES,
+  undercut: DEFAULT_DOOR_UNDERCUT,
+};
+
+/** Default front stretcher configuration */
+export const DEFAULT_FRONT_STRETCHERS: FrontStretcherConfig = {
+  enabled: false,
+  top: true,
+  bottom: true,
+  height: FRONT_STRETCHER_DEFAULTS.HEIGHT,
+};
+
 /** Default carcass joint configuration */
 export const DEFAULT_CARCASS_JOINT: CarcassJointConfig = {
   type: 'butt',
@@ -391,9 +484,11 @@ export const DEFAULT_ASSEMBLY_CONFIG: AssemblyConfig = {
   features: {
     shelves: DEFAULT_SHELVES,
     drawers: DEFAULT_DRAWERS,
+    doors: DEFAULT_DOORS,
     toeKick: DEFAULT_TOE_KICK,
     carcassJoint: DEFAULT_CARCASS_JOINT,
     backStretchers: DEFAULT_BACK_STRETCHERS,
+    frontStretchers: DEFAULT_FRONT_STRETCHERS,
   },
   predrills: {
     assembly: DEFAULT_ASSEMBLY_PREDRILLS,

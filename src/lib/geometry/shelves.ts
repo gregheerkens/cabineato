@@ -346,6 +346,7 @@ export function generateAdjustableShelves(config: AssemblyConfig): Component[] {
 
   // Shelf depth accounts for front setback only (shelves don't extend to back)
   const frontSetback = adjustable.frontSetback ?? SYSTEM_32.FRONT_SETBACK;
+  const rearSetback = adjustable.rearSetback ?? SYSTEM_32.REAR_SETBACK;
   let shelfDepth = d - frontSetback - 10; // 10mm clearance at front
 
   // If there's an inset back panel, reduce shelf depth accordingly
@@ -364,8 +365,25 @@ export function generateAdjustableShelves(config: AssemblyConfig): Component[] {
   const shelfCount = adjustable.count ?? 0;
   const spacing = availableHeight / (shelfCount + 1);
 
+  // Peg socket positions in shelf-local flat-file coordinates (X=width, Y=depth).
+  // The shelf front edge aligns with the front peg column (Z=frontSetback in cabinet).
+  // Front peg: Y=0 in shelf-local; put socket center 4mm in so it stays on the panel.
+  // Rear peg: Y = (d - rearSetback) - frontSetback in shelf-local.
+  const pegSocketDiameter = SYSTEM_32.PEG_SOCKET_DIAMETER;
+  const pegSocketDepth = SYSTEM_32.PEG_SOCKET_DEPTH;
+  const socketEdgeInset = 8; // mm from left/right shelf ends
+  const frontPegLocalY = pegSocketDiameter / 2; // just clear of front edge
+  const rearPegLocalY = d - rearSetback - frontSetback;
+
   for (let i = 0; i < shelfCount; i++) {
     const posY = bottomPanelTop + spacing * (i + 1);
+
+    const pegSockets: HoleFeature[] = [
+      { type: 'hole', diameter: pegSocketDiameter, depth: pegSocketDepth, pos: [socketEdgeInset, frontPegLocalY], purpose: 'shelf_pin' },
+      { type: 'hole', diameter: pegSocketDiameter, depth: pegSocketDepth, pos: [shelfWidth - socketEdgeInset, frontPegLocalY], purpose: 'shelf_pin' },
+      { type: 'hole', diameter: pegSocketDiameter, depth: pegSocketDepth, pos: [socketEdgeInset, rearPegLocalY], purpose: 'shelf_pin' },
+      { type: 'hole', diameter: pegSocketDiameter, depth: pegSocketDepth, pos: [shelfWidth - socketEdgeInset, rearPegLocalY], purpose: 'shelf_pin' },
+    ];
 
     shelves.push({
       id: `adjustable_shelf_${i + 1}`,
@@ -374,7 +392,7 @@ export function generateAdjustableShelves(config: AssemblyConfig): Component[] {
       dimensions: [shelfWidth, thickness, shelfDepth],
       position: [thickness + TOLERANCES.SHELF_CLEARANCE / 2, posY, frontSetback],
       rotation: [0, 0, 0],
-      features: [],
+      features: pegSockets,
       layer: 'OUTSIDE_CUT',
       materialThickness: thickness,
     });
