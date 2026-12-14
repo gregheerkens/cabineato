@@ -1,31 +1,26 @@
 /**
  * DXF Export Module
  *
- * Generates layered DXF files using Maker.js for CNC workflows.
- * DXF is the native format for most CAM software including Vectric.
- *
- * Per AdditionalContext.md:
- * - Must provide a layered file where each layer corresponds to a specific CNC bit or operation
+ * Generates layered DXF files using Maker.js for CNC workflows (Vectric VCarve compatible).
+ * Supports all CNC layers including countersinks, diameter-grouped drill layers,
+ * properly centered vertical/horizontal slots, and rotated nested placements.
  */
 
 import makerjs from 'makerjs';
 import type {
   Assembly,
   Component,
-  Feature,
   HoleFeature,
+  CountersinkFeature,
   SlotFeature,
   NotchFeature,
   CNCLayer,
-  Vector2,
-  ComponentRole,
 } from '../types';
+import { CNC_LAYER_ORDER, getLayerForHole } from '../geometry/layers';
 import { generateRectangleDogbones, generateNotchDogbones, DogboneFillet } from '../geometry/dogbone';
 import { getFlatDimensions } from '../nesting/flatDimensions';
+import { layoutComponents, downloadFile } from './utils';
 
-/**
- * DXF export options
- */
 export interface DXFExportOptions {
   /** Include dogbone fillets at internal corners */
   includeDogbones: boolean;
@@ -44,19 +39,10 @@ const DEFAULT_OPTIONS: DXFExportOptions = {
   margin: 10,
 };
 
-/**
- * Create a Maker.js rectangle model
- */
-function createRectangle(
-  width: number,
-  height: number
-): makerjs.IModel {
+function createRectangle(width: number, height: number): makerjs.IModel {
   return new makerjs.models.Rectangle(width, height);
 }
 
-/**
- * Create a Maker.js rectangle with a corner notch
- */
 function createRectangleWithNotch(
   width: number,
   height: number,
@@ -64,8 +50,6 @@ function createRectangleWithNotch(
 ): makerjs.IModel {
   const nw = notch.width;
   const nh = notch.height;
-
-  // Create the outer path based on notch corner
   let points: makerjs.IPoint[];
 
   switch (notch.corner) {
@@ -116,90 +100,82 @@ function createRectangleWithNotch(
   return new makerjs.models.ConnectTheDots(true, points);
 }
 
-/**
- * Create a Maker.js circle for a hole
- */
+function createCircleAt(radius: number, pos: [number, number]): makerjs.IModel {
+  const circle = new makerjs.models.Ellipse(radius, radius);
+  return makerjs.model.move(circle, pos);
+}
+
 function createHole(hole: HoleFeature): makerjs.IModel {
-  const circle = new makerjs.models.Ellipse(hole.diameter / 2, hole.diameter / 2);
-  return makerjs.model.move(circle, hole.pos);
+  return createCircleAt(hole.diameter / 2, hole.pos);
+}
+
+function createCountersink(cs: CountersinkFeature): makerjs.IModel {
+  return createCircleAt(cs.countersinkDiameter / 2, cs.pos);
 }
 
 /**
- * Create a Maker.js model for a slot
+ * Create a Maker.js model for a slot (works accurately for horizontal, vertical, and angled slots).
  */
 function createSlot(slot: SlotFeature): makerjs.IModel | null {
   if (slot.path.length < 2) return null;
 
-  const halfWidth = slot.width / 2;
   const [p1, p2] = slot.path;
-
-  // For a simple two-point slot, create a rounded rectangle
   const dx = p2[0] - p1[0];
   const dy = p2[1] - p1[1];
-  const length = Math.sqrt(dx * dx + dy * dy);
-
+  const length = Math.hypot(dx, dy);
   if (length === 0) return null;
 
-  // Create a slot using RoundRectangle
-  const slotModel = new makerjs.models.RoundRectangle(length + slot.width, slot.width, halfWidth);
+  // Create rectangular pocket centered at origin, bake coordinates, rotate to path angle, then move to midpoint
+  const slotModel = new makerjs.models.Rectangle(length, slot.width);
+  makerjs.model.center(slotModel);
+  makerjs.model.originate(slotModel);
 
-  // Rotate and position the slot
   const angle = Math.atan2(dy, dx) * (180 / Math.PI);
-  makerjs.model.rotate(slotModel, angle);
+  if (angle !== 0) {
+    makerjs.model.rotate(slotModel, angle, [0, 0]);
+  }
 
-  // Position at the center of the slot path
   const centerX = (p1[0] + p2[0]) / 2;
   const centerY = (p1[1] + p2[1]) / 2;
-  // Offset to account for the model origin being at corner
-  makerjs.model.move(slotModel, [centerX - (length + slot.width) / 2, centerY - halfWidth]);
+  makerjs.model.moveRelative(slotModel, [centerX, centerY]);
 
   return slotModel;
 }
 
-/**
- * Create dogbone circles as a Maker.js model
- */
 function createDogbones(dogbones: DogboneFillet[]): makerjs.IModel {
   const model: makerjs.IModel = { models: {} };
-
   dogbones.forEach((db, i) => {
     const circle = new makerjs.models.Ellipse(db.radius, db.radius);
     makerjs.model.move(circle, db.center);
     model.models![`dogbone_${i}`] = circle;
   });
-
   return model;
 }
 
 /**
- * Generate Maker.js model for a single component
+ * Generate Maker.js models grouped by CNC layer for a single component.
  */
 export function generateComponentModel(
   component: Component,
   options: DXFExportOptions
-): {
-  outline: makerjs.IModel;
-  holes: makerjs.IModel;
-  pockets: makerjs.IModel;
-} {
+): Record<CNCLayer, makerjs.IModel> {
   const { width, height } = getFlatDimensions(component);
 
-  // Find notch feature if any
+  const layerModels = {} as Record<CNCLayer, makerjs.IModel>;
+  for (const layer of CNC_LAYER_ORDER) {
+    layerModels[layer] = { models: {} };
+  }
+
   const notchFeature = component.features.find(
     (f): f is NotchFeature => f.type === 'notch'
   );
 
-  // Create outline
   let outline: makerjs.IModel;
   if (notchFeature) {
     outline = createRectangleWithNotch(width, height, notchFeature);
-
-    // Add dogbones for notch if enabled
     if (options.includeDogbones) {
-      // Calculate notch position based on corner and flat dimensions
       let notchX = 0;
       let notchY = 0;
-      
       switch (notchFeature.corner) {
         case 'bottom-left':
           notchX = 0;
@@ -218,7 +194,7 @@ export function generateComponentModel(
           notchY = height - notchFeature.height;
           break;
       }
-      
+
       const dogbones = generateNotchDogbones(
         notchX,
         notchY,
@@ -234,155 +210,117 @@ export function generateComponentModel(
     outline = createRectangle(width, height);
   }
 
-  // Create holes model
-  const holes: makerjs.IModel = { models: {} };
-  let holeIndex = 0;
+  layerModels.OUTSIDE_CUT.models!['outline'] = outline;
 
-  // Create pockets model
-  const pockets: makerjs.IModel = { models: {} };
-  let pocketIndex = 0;
-
-  // Process features
+  let featureIndex = 0;
   for (const feature of component.features) {
     if (feature.type === 'hole') {
-      const holeModel = createHole(feature);
-      holes.models![`hole_${holeIndex++}`] = holeModel;
+      const targetLayer = getLayerForHole(feature);
+      layerModels[targetLayer].models![`hole_${featureIndex++}`] = createHole(feature);
+    } else if (feature.type === 'countersink') {
+      layerModels.COUNTERSINK.models![`cs_${featureIndex++}`] = createCountersink(feature);
     } else if (feature.type === 'slot') {
       const slotModel = createSlot(feature);
       if (slotModel) {
-        pockets.models![`slot_${pocketIndex++}`] = slotModel;
-
-        // Add dogbones for slot if enabled
-        if (options.includeDogbones) {
+        layerModels.POCKET_DADO.models![`slot_${featureIndex++}`] = slotModel;
+        if (options.includeDogbones && feature.path.length === 2) {
           const [p1, p2] = feature.path;
-          // Generate dogbones at slot ends
+          const isHorizontal = Math.abs(p2[1] - p1[1]) < Math.abs(p2[0] - p1[0]);
           const halfWidth = feature.width / 2;
-          const dogbones = generateRectangleDogbones(
-            Math.min(p1[0], p2[0]) - halfWidth,
-            Math.min(p1[1], p2[1]) - halfWidth,
-            Math.abs(p2[0] - p1[0]) + feature.width,
-            Math.abs(p2[1] - p1[1]) + feature.width,
-            options.bitDiameter
-          );
-          const dogboneModel = createDogbones(dogbones);
-          pockets.models![`slot_dogbones_${pocketIndex}`] = dogboneModel;
+          const bx = isHorizontal ? Math.min(p1[0], p2[0]) : p1[0] - halfWidth;
+          const by = isHorizontal ? p1[1] - halfWidth : Math.min(p1[1], p2[1]);
+          const bw = isHorizontal ? Math.abs(p2[0] - p1[0]) : feature.width;
+          const bh = isHorizontal ? feature.width : Math.abs(p2[1] - p1[1]);
+          if (bw > 0 && bh > 0) {
+            const dogbones = generateRectangleDogbones(bx, by, bw, bh, options.bitDiameter);
+            layerModels.POCKET_DADO.models![`slot_dogbones_${featureIndex++}`] =
+              createDogbones(dogbones);
+          }
         }
       }
     }
   }
 
-  return { outline, holes, pockets };
+  return layerModels;
 }
 
 /**
- * Layout components in a grid pattern
+ * Place a component's layer models into root layer containers, applying optional 90° rotation.
  */
-interface LayoutItem {
-  component: Component;
-  x: number;
-  y: number;
-}
+export function placeComponentInDXFLayers(
+  component: Component,
+  x: number,
+  y: number,
+  options: DXFExportOptions,
+  targetLayers: Record<CNCLayer, makerjs.IModel>,
+  rotated: boolean = false
+): void {
+  const { height: origHeight } = getFlatDimensions(component);
+  const compLayers = generateComponentModel(component, options);
 
-function layoutComponents(
-  components: Component[],
-  margin: number
-): { items: LayoutItem[]; totalWidth: number; totalHeight: number } {
-  const items: LayoutItem[] = [];
-  let currentX = margin;
-  let currentY = margin;
-  let rowHeight = 0;
-  let maxWidth = 0;
-  const maxRowWidth = 2400;
+  for (const layer of CNC_LAYER_ORDER) {
+    const model = compLayers[layer];
+    if (!model.models || Object.keys(model.models).length === 0) continue;
 
-  for (const component of components) {
-    const { width, height } = getFlatDimensions(component);
-
-    if (currentX + width + margin > maxRowWidth && currentX > margin) {
-      currentX = margin;
-      currentY += rowHeight + margin;
-      rowHeight = 0;
+    if (rotated) {
+      makerjs.model.rotate(model, 90, [0, 0]);
+      makerjs.model.move(model, [x + origHeight, y]);
+    } else {
+      makerjs.model.move(model, [x, y]);
     }
 
-    items.push({
-      component,
-      x: currentX,
-      y: currentY,
-    });
-
-    currentX += width + margin;
-    rowHeight = Math.max(rowHeight, height);
-    maxWidth = Math.max(maxWidth, currentX);
+    targetLayers[layer].models![component.id] = model;
   }
-
-  return {
-    items,
-    totalWidth: maxWidth + margin,
-    totalHeight: currentY + rowHeight + margin,
-  };
 }
 
 /**
- * Generate complete DXF model
+ * Assemble root Maker.js model with only non-empty CNC layers.
+ */
+export function assembleDXFRootModel(
+  targetLayers: Record<CNCLayer, makerjs.IModel>,
+  units: 'mm' | 'inch'
+): makerjs.IModel {
+  const root: makerjs.IModel = {
+    models: {},
+    units: units === 'mm' ? makerjs.unitType.Millimeter : makerjs.unitType.Inch,
+  };
+
+  for (const layer of CNC_LAYER_ORDER) {
+    const layerModel = targetLayers[layer];
+    if (layerModel.models && Object.keys(layerModel.models).length > 0) {
+      layerModel.layer = layer;
+      root.models![layer] = layerModel;
+    }
+  }
+
+  return root;
+}
+
+/**
+ * Generate complete DXF model for an assembly.
  */
 export function generateDXFModel(
   assembly: Assembly,
   options: Partial<DXFExportOptions> = {}
 ): makerjs.IModel {
   const opts = { ...DEFAULT_OPTIONS, ...options };
-
-  // Filter to only OUTSIDE_CUT components (actual panels)
   const panels = assembly.components.filter((c) => c.layer === 'OUTSIDE_CUT');
-
-  // Layout components
   const { items } = layoutComponents(panels, opts.margin);
 
-  // Create the root model with layers
-  const model: makerjs.IModel = {
-    models: {},
-    units: opts.units === 'mm' ? makerjs.unitType.Millimeter : makerjs.unitType.Inch,
-  };
-
-  // Layer models
-  const outsideCutLayer: makerjs.IModel = { models: {} };
-  const drillLayer: makerjs.IModel = { models: {} };
-  const pocketLayer: makerjs.IModel = { models: {} };
-
-  // Generate models for each component
-  for (const { component, x, y } of items) {
-    const { outline, holes, pockets } = generateComponentModel(component, opts);
-
-    // Move models to their layout position
-    makerjs.model.move(outline, [x, y]);
-    makerjs.model.move(holes, [x, y]);
-    makerjs.model.move(pockets, [x, y]);
-
-    // Add to layers
-    outsideCutLayer.models![component.id] = outline;
-
-    if (Object.keys(holes.models || {}).length > 0) {
-      drillLayer.models![`${component.id}_holes`] = holes;
-    }
-
-    if (Object.keys(pockets.models || {}).length > 0) {
-      pocketLayer.models![`${component.id}_pockets`] = pockets;
-    }
+  const targetLayers = {} as Record<CNCLayer, makerjs.IModel>;
+  for (const layer of CNC_LAYER_ORDER) {
+    targetLayers[layer] = { models: {} };
   }
 
-  // Set layer names (DXF layer property)
-  outsideCutLayer.layer = 'OUTSIDE_CUT';
-  drillLayer.layer = 'DRILL_5MM';
-  pocketLayer.layer = 'POCKET_DADO';
+  for (const { component, x, y } of items) {
+    placeComponentInDXFLayers(component, x, y, opts, targetLayers, false);
+  }
 
-  // Add layers to root model
-  model.models!['OUTSIDE_CUT'] = outsideCutLayer;
-  model.models!['DRILL_5MM'] = drillLayer;
-  model.models!['POCKET_DADO'] = pocketLayer;
-
-  return model;
+  return assembleDXFRootModel(targetLayers, opts.units);
 }
 
 /**
- * Generate DXF string
+ * Generate DXF string.
  */
 export function generateDXF(
   assembly: Assembly,
@@ -393,23 +331,12 @@ export function generateDXF(
 }
 
 /**
- * Generate DXF and trigger download
+ * Generate DXF and trigger download.
  */
 export function downloadDXF(
   assembly: Assembly,
   filename: string = 'cabinet.dxf',
   options: Partial<DXFExportOptions> = {}
 ): void {
-  const dxf = generateDXF(assembly, options);
-  const blob = new Blob([dxf], { type: 'application/dxf' });
-  const url = URL.createObjectURL(blob);
-
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-
-  URL.revokeObjectURL(url);
+  downloadFile(generateDXF(assembly, options), filename, 'application/dxf');
 }

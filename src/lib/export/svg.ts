@@ -2,32 +2,24 @@
  * SVG Export Module
  *
  * Generates layered SVG files for CNC workflows.
- * Each layer corresponds to a specific CNC operation.
- *
- * Per AdditionalContext.md:
- * - Layer "OUTSIDE_CUT": External boundaries for through-cutting
- * - Layer "DRILL_5MM": Center points for shelf pin drilling operations
- * - Layer "POCKET_DADO": Closed vectors for material subtraction
+ * Routes every feature (outlines, drill holes by diameter, countersinks, dados/pockets)
+ * onto its dedicated Vectric-compatible CNC layer.
  */
 
 import type {
   Assembly,
   Component,
-  Feature,
   HoleFeature,
+  CountersinkFeature,
   SlotFeature,
   NotchFeature,
   CNCLayer,
-  Vector2,
-  ComponentRole,
 } from '../types';
-import { LAYER_CONFIGS } from '../geometry/layers';
+import { LAYER_CONFIGS, CNC_LAYER_ORDER, getLayerForHole } from '../geometry/layers';
 import { generateRectangleDogbones, generateNotchDogbones } from '../geometry/dogbone';
 import { getFlatDimensions } from '../nesting/flatDimensions';
+import { layoutComponents, createEmptyLayerBuckets, downloadFile } from './utils';
 
-/**
- * SVG export options
- */
 export interface SVGExportOptions {
   /** Include dogbone fillets at internal corners */
   includeDogbones: boolean;
@@ -52,21 +44,10 @@ const DEFAULT_OPTIONS: SVGExportOptions = {
   margin: 10,
 };
 
-/**
- * Generate SVG path for a rectangle
- */
-function rectanglePath(
-  x: number,
-  y: number,
-  width: number,
-  height: number
-): string {
+function rectanglePath(x: number, y: number, width: number, height: number): string {
   return `M ${x} ${y} L ${x + width} ${y} L ${x + width} ${y + height} L ${x} ${y + height} Z`;
 }
 
-/**
- * Generate SVG path for a rectangle with a corner notch
- */
 function rectangleWithNotchPath(
   x: number,
   y: number,
@@ -91,9 +72,6 @@ function rectangleWithNotchPath(
   }
 }
 
-/**
- * Generate SVG circle element for a hole
- */
 function holeCircle(hole: HoleFeature, offsetX: number, offsetY: number): string {
   const cx = offsetX + hole.pos[0];
   const cy = offsetY + hole.pos[1];
@@ -101,247 +79,221 @@ function holeCircle(hole: HoleFeature, offsetX: number, offsetY: number): string
   return `<circle cx="${cx}" cy="${cy}" r="${r}" />`;
 }
 
-/**
- * Generate SVG path for a slot
- */
+function countersinkCircle(cs: CountersinkFeature, offsetX: number, offsetY: number): string {
+  const cx = offsetX + cs.pos[0];
+  const cy = offsetY + cs.pos[1];
+  const r = cs.countersinkDiameter / 2;
+  const angleAttr = cs.countersinkAngle ? ` data-angle="${cs.countersinkAngle}"` : '';
+  return `<circle cx="${cx}" cy="${cy}" r="${r}" data-depth="${cs.countersinkDepth}"${angleAttr} />`;
+}
+
+function getSlotBounds(
+  slot: SlotFeature,
+  offsetX: number,
+  offsetY: number
+): { x: number; y: number; width: number; height: number } | null {
+  if (slot.path.length < 2) return null;
+
+  const halfWidth = slot.width / 2;
+  const [p1, p2] = slot.path;
+  const x1 = offsetX + p1[0];
+  const y1 = offsetY + p1[1];
+  const x2 = offsetX + p2[0];
+  const y2 = offsetY + p2[1];
+
+  const isHorizontal = Math.abs(y2 - y1) < Math.abs(x2 - x1);
+  if (isHorizontal) {
+    const minX = Math.min(x1, x2);
+    const maxX = Math.max(x1, x2);
+    return { x: minX, y: y1 - halfWidth, width: maxX - minX, height: slot.width };
+  }
+  const minY = Math.min(y1, y2);
+  const maxY = Math.max(y1, y2);
+  return { x: x1 - halfWidth, y: minY, width: slot.width, height: maxY - minY };
+}
+
 function slotPath(slot: SlotFeature, offsetX: number, offsetY: number): string {
   if (slot.path.length < 2) return '';
 
-  const halfWidth = slot.width / 2;
-  const points = slot.path.map(([x, y]) => [offsetX + x, offsetY + y]);
-
-  // For a simple two-point slot, create a rounded rectangle
-  if (points.length === 2) {
-    const [x1, y1] = points[0];
-    const [x2, y2] = points[1];
-
-    // Determine if horizontal or vertical
-    const isHorizontal = Math.abs(y2 - y1) < Math.abs(x2 - x1);
-
-    if (isHorizontal) {
-      const minX = Math.min(x1, x2) - halfWidth;
-      const maxX = Math.max(x1, x2) + halfWidth;
-      const minY = y1 - halfWidth;
-      const maxY = y1 + halfWidth;
-      return `M ${minX} ${minY} L ${maxX} ${minY} L ${maxX} ${maxY} L ${minX} ${maxY} Z`;
-    } else {
-      const minX = x1 - halfWidth;
-      const maxX = x1 + halfWidth;
-      const minY = Math.min(y1, y2) - halfWidth;
-      const maxY = Math.max(y1, y2) + halfWidth;
-      return `M ${minX} ${minY} L ${maxX} ${minY} L ${maxX} ${maxY} L ${minX} ${maxY} Z`;
-    }
+  if (slot.path.length === 2) {
+    const bounds = getSlotBounds(slot, offsetX, offsetY);
+    if (!bounds) return '';
+    return rectanglePath(bounds.x, bounds.y, bounds.width, bounds.height);
   }
 
-  // For multi-point paths, create a simple polyline for now
-  const pathD = points
-    .map(([x, y], i) => `${i === 0 ? 'M' : 'L'} ${x} ${y}`)
+  return slot.path
+    .map(([x, y], i) => `${i === 0 ? 'M' : 'L'} ${offsetX + x} ${offsetY + y}`)
     .join(' ');
-
-  return pathD;
 }
 
-/**
- * Generate SVG for dogbone fillets
- */
-function dogboneCircles(
-  x: number,
-  y: number,
+function getNotchOrigin(
+  offsetX: number,
+  offsetY: number,
   width: number,
   height: number,
-  bitDiameter: number,
-  isNotch: boolean = false,
-  notchCorner?: NotchFeature['corner']
-): string {
-  const circles: string[] = [];
-
-  if (isNotch && notchCorner) {
-    const dogbones = generateNotchDogbones(x, y, width, height, notchCorner, bitDiameter);
-    for (const db of dogbones) {
-      circles.push(`<circle cx="${db.center[0]}" cy="${db.center[1]}" r="${db.radius}" />`);
-    }
-  } else {
-    const dogbones = generateRectangleDogbones(x, y, width, height, bitDiameter);
-    for (const db of dogbones) {
-      circles.push(`<circle cx="${db.center[0]}" cy="${db.center[1]}" r="${db.radius}" />`);
-    }
+  notch: NotchFeature
+): { notchX: number; notchY: number } {
+  switch (notch.corner) {
+    case 'bottom-left':
+      return { notchX: offsetX, notchY: offsetY };
+    case 'bottom-right':
+      return { notchX: offsetX + width - notch.width, notchY: offsetY };
+    case 'top-left':
+      return { notchX: offsetX, notchY: offsetY + height - notch.height };
+    case 'top-right':
+      return { notchX: offsetX + width - notch.width, notchY: offsetY + height - notch.height };
   }
-
-  return circles.join('\n');
 }
 
 /**
- * Generate SVG content for a single component
+ * Generate layered SVG fragments for a single component.
+ * When `rotated` is true, geometry is rotated 90° so it fills
+ * [offsetX .. offsetX + origHeight] x [offsetY .. offsetY + origWidth].
  */
 export function generateComponentSVG(
   component: Component,
   offsetX: number,
   offsetY: number,
-  options: SVGExportOptions
-): { outsideCut: string; drill: string; pocket: string } {
+  options: SVGExportOptions,
+  rotated: boolean = false
+): Record<CNCLayer, string[]> {
   const { width, height } = getFlatDimensions(component);
-  const result = { outsideCut: '', drill: '', pocket: '' };
+  const layers = createEmptyLayerBuckets<string>();
 
-  // Find notch feature if any
+  const localX = rotated ? 0 : offsetX;
+  const localY = rotated ? 0 : offsetY;
+
   const notchFeature = component.features.find(
     (f): f is NotchFeature => f.type === 'notch'
   );
 
-  // Generate outline path
   let outlinePath: string;
   if (notchFeature) {
-    outlinePath = rectangleWithNotchPath(
-      offsetX,
-      offsetY,
-      width,
-      height,
-      notchFeature
-    );
-
-    // Add dogbones for notch corners if enabled
+    outlinePath = rectangleWithNotchPath(localX, localY, width, height, notchFeature);
     if (options.includeDogbones) {
-      // Calculate notch position based on corner and flat dimensions
-      let notchX = offsetX;
-      let notchY = offsetY;
-      
-      switch (notchFeature.corner) {
-        case 'bottom-left':
-          notchX = offsetX;
-          notchY = offsetY;
-          break;
-        case 'bottom-right':
-          notchX = offsetX + width - notchFeature.width;
-          notchY = offsetY;
-          break;
-        case 'top-left':
-          notchX = offsetX;
-          notchY = offsetY + height - notchFeature.height;
-          break;
-        case 'top-right':
-          notchX = offsetX + width - notchFeature.width;
-          notchY = offsetY + height - notchFeature.height;
-          break;
-      }
-      
-      const dogbones = dogboneCircles(
+      const { notchX, notchY } = getNotchOrigin(localX, localY, width, height, notchFeature);
+      const dogbones = generateNotchDogbones(
         notchX,
         notchY,
         notchFeature.width,
         notchFeature.height,
-        options.bitDiameter,
-        true,
-        notchFeature.corner
+        notchFeature.corner,
+        options.bitDiameter
       );
-      result.outsideCut += dogbones + '\n';
+      for (const db of dogbones) {
+        layers.OUTSIDE_CUT.push(
+          `<circle cx="${db.center[0]}" cy="${db.center[1]}" r="${db.radius}" />`
+        );
+      }
     }
   } else {
-    outlinePath = rectanglePath(offsetX, offsetY, width, height);
+    outlinePath = rectanglePath(localX, localY, width, height);
   }
 
-  result.outsideCut += `<path d="${outlinePath}" />`;
+  layers.OUTSIDE_CUT.push(`<path d="${outlinePath}" />`);
 
-  // Generate features
   for (const feature of component.features) {
     if (feature.type === 'hole') {
-      result.drill += holeCircle(feature, offsetX, offsetY) + '\n';
+      const targetLayer = getLayerForHole(feature);
+      layers[targetLayer].push(holeCircle(feature, localX, localY));
+    } else if (feature.type === 'countersink') {
+      layers.COUNTERSINK.push(countersinkCircle(feature, localX, localY));
     } else if (feature.type === 'slot') {
-      const path = slotPath(feature, offsetX, offsetY);
+      const path = slotPath(feature, localX, localY);
       if (path) {
-        result.pocket += `<path d="${path}" />\n`;
-
-        // Add dogbones for slot if enabled
+        layers.POCKET_DADO.push(`<path d="${path}" />`);
         if (options.includeDogbones && feature.path.length === 2) {
-          // Simple slot - add dogbones at ends
-          // This is a simplified version - full implementation would trace the slot
+          const bounds = getSlotBounds(feature, localX, localY);
+          if (bounds && bounds.width > 0 && bounds.height > 0) {
+            const dogbones = generateRectangleDogbones(
+              bounds.x,
+              bounds.y,
+              bounds.width,
+              bounds.height,
+              options.bitDiameter
+            );
+            for (const db of dogbones) {
+              layers.POCKET_DADO.push(
+                `<circle cx="${db.center[0]}" cy="${db.center[1]}" r="${db.radius}" />`
+              );
+            }
+          }
         }
       }
     }
-    // NotchFeature is handled above with the outline
   }
 
-  return result;
-}
-
-/**
- * Layout components for nesting (simple grid layout)
- */
-interface LayoutItem {
-  component: Component;
-  x: number;
-  y: number;
-}
-
-function layoutComponents(
-  components: Component[],
-  margin: number
-): { items: LayoutItem[]; totalWidth: number; totalHeight: number } {
-  const items: LayoutItem[] = [];
-  let currentX = margin;
-  let currentY = margin;
-  let rowHeight = 0;
-  let maxWidth = 0;
-  const maxRowWidth = 2400; // Max sheet width
-
-  for (const component of components) {
-    const { width, height } = getFlatDimensions(component);
-
-    // Check if we need to start a new row
-    if (currentX + width + margin > maxRowWidth && currentX > margin) {
-      currentX = margin;
-      currentY += rowHeight + margin;
-      rowHeight = 0;
+  if (rotated) {
+    const transform = `translate(${offsetX + height}, ${offsetY}) rotate(90)`;
+    for (const layer of CNC_LAYER_ORDER) {
+      if (layers[layer].length > 0) {
+        layers[layer] = [`<g transform="${transform}">${layers[layer].join('\n')}</g>`];
+      }
     }
-
-    items.push({
-      component,
-      x: currentX,
-      y: currentY,
-    });
-
-    currentX += width + margin;
-    rowHeight = Math.max(rowHeight, height);
-    maxWidth = Math.max(maxWidth, currentX);
   }
 
-  return {
-    items,
-    totalWidth: maxWidth + margin,
-    totalHeight: currentY + rowHeight + margin,
-  };
+  return layers;
 }
 
 /**
- * Generate complete SVG document
+ * Assemble a complete SVG document from layer buckets and label elements.
+ */
+export function buildSVGDocument(
+  width: number,
+  height: number,
+  layers: Record<CNCLayer, string[]>,
+  labels: string[],
+  options: SVGExportOptions,
+  comment: string
+): string {
+  const layerGroups = CNC_LAYER_ORDER.filter((layer) => layers[layer].length > 0)
+    .map((layer) => {
+      const cfg = LAYER_CONFIGS[layer];
+      return `  <!-- Layer: ${cfg.name} - ${cfg.description} -->
+  <g id="${cfg.name}" fill="none" stroke="${cfg.color}" stroke-width="${options.strokeWidth}">
+    ${layers[layer].join('\n    ')}
+  </g>`;
+    })
+    .join('\n\n');
+
+  const labelGroup =
+    labels.length > 0
+      ? `\n\n  <!-- Labels (not for CNC) -->\n  <g id="LABELS" class="labels">\n    ${labels.join('\n    ')}\n  </g>`
+      : '';
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="${width * options.scale}mm"
+     height="${height * options.scale}mm"
+     viewBox="0 0 ${width} ${height}">
+
+  <!-- ${comment} -->
+
+${layerGroups}${labelGroup}
+
+</svg>`;
+}
+
+/**
+ * Generate complete SVG document for an assembly.
  */
 export function generateSVG(
   assembly: Assembly,
   options: Partial<SVGExportOptions> = {}
 ): string {
   const opts = { ...DEFAULT_OPTIONS, ...options };
-
-  // Filter to only OUTSIDE_CUT components (actual panels)
   const panels = assembly.components.filter((c) => c.layer === 'OUTSIDE_CUT');
-
-  // Layout components
   const { items, totalWidth, totalHeight } = layoutComponents(panels, opts.margin);
 
-  // Collect SVG content by layer (only the 3 primary export layers)
-  const layers: Record<string, string[]> = {
-    OUTSIDE_CUT: [],
-    DRILL_5MM: [],
-    POCKET_DADO: [],
-  };
-
+  const layers = createEmptyLayerBuckets<string>();
   const labels: string[] = [];
 
   for (const { component, x, y } of items) {
-    const svg = generateComponentSVG(component, x, y, opts);
+    const compLayers = generateComponentSVG(component, x, y, opts, false);
+    for (const layer of CNC_LAYER_ORDER) {
+      layers[layer].push(...compLayers[layer]);
+    }
 
-    if (svg.outsideCut) layers.OUTSIDE_CUT.push(svg.outsideCut);
-    if (svg.drill) layers.DRILL_5MM.push(svg.drill);
-    if (svg.pocket) layers.POCKET_DADO.push(svg.pocket);
-
-    // Add label if enabled
     if (opts.includeLabels) {
       const flatDims = getFlatDimensions(component);
       labels.push(
@@ -352,58 +304,23 @@ export function generateSVG(
     }
   }
 
-  // Build SVG document
-  const svgContent = `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" 
-     width="${totalWidth * opts.scale}mm" 
-     height="${totalHeight * opts.scale}mm" 
-     viewBox="0 0 ${totalWidth} ${totalHeight}">
-  
-  <!-- Cabineato Export - Generated ${new Date().toISOString()} -->
-  
-  <!-- Layer: OUTSIDE_CUT - ${LAYER_CONFIGS.OUTSIDE_CUT.description} -->
-  <g id="OUTSIDE_CUT" fill="none" stroke="${LAYER_CONFIGS.OUTSIDE_CUT.color}" stroke-width="${opts.strokeWidth}">
-    ${layers.OUTSIDE_CUT.join('\n    ')}
-  </g>
-  
-  <!-- Layer: DRILL_5MM - ${LAYER_CONFIGS.DRILL_5MM.description} -->
-  <g id="DRILL_5MM" fill="none" stroke="${LAYER_CONFIGS.DRILL_5MM.color}" stroke-width="${opts.strokeWidth}">
-    ${layers.DRILL_5MM.join('\n    ')}
-  </g>
-  
-  <!-- Layer: POCKET_DADO - ${LAYER_CONFIGS.POCKET_DADO.description} -->
-  <g id="POCKET_DADO" fill="none" stroke="${LAYER_CONFIGS.POCKET_DADO.color}" stroke-width="${opts.strokeWidth}">
-    ${layers.POCKET_DADO.join('\n    ')}
-  </g>
-  
-  <!-- Labels (not for CNC) -->
-  <g id="LABELS" class="labels">
-    ${labels.join('\n    ')}
-  </g>
-  
-</svg>`;
-
-  return svgContent;
+  return buildSVGDocument(
+    totalWidth,
+    totalHeight,
+    layers,
+    labels,
+    opts,
+    `Cabineato Export - Generated ${new Date().toISOString()}`
+  );
 }
 
 /**
- * Generate SVG and trigger download
+ * Generate SVG and trigger download.
  */
 export function downloadSVG(
   assembly: Assembly,
   filename: string = 'cabinet.svg',
   options: Partial<SVGExportOptions> = {}
 ): void {
-  const svg = generateSVG(assembly, options);
-  const blob = new Blob([svg], { type: 'image/svg+xml' });
-  const url = URL.createObjectURL(blob);
-
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-
-  URL.revokeObjectURL(url);
+  downloadFile(generateSVG(assembly, options), filename, 'image/svg+xml');
 }

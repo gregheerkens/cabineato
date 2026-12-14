@@ -1,14 +1,15 @@
 /**
  * Nested SVG Export
  *
- * Generates one SVG per sheet, with parts positioned at their
- * nested coordinates. Preserves CNC layers.
+ * Generates one SVG per sheet, with parts positioned (and rotated when nested
+ * with rotation) at their exact sheet coordinates. Preserves all CNC layers.
  */
 
 import type { NestingResult } from '../nesting';
 import type { Component } from '../types';
-import { LAYER_CONFIGS } from '../geometry/layers';
-import { generateComponentSVG, type SVGExportOptions } from './svg';
+import { CNC_LAYER_ORDER } from '../geometry/layers';
+import { generateComponentSVG, buildSVGDocument, type SVGExportOptions } from './svg';
+import { createEmptyLayerBuckets } from './utils';
 
 const DEFAULT_NESTED_SVG_OPTIONS: SVGExportOptions = {
   includeDogbones: true,
@@ -19,19 +20,13 @@ const DEFAULT_NESTED_SVG_OPTIONS: SVGExportOptions = {
   margin: 10,
 };
 
-/**
- * Map from component ID to Component, for resolving placements
- * back to their full component data.
- */
-type ComponentMap = Map<string, Component>;
-
 export interface NestedSVGFile {
   filename: string;
   content: string;
 }
 
 /**
- * Generate one SVG file per sheet.
+ * Generate one layered SVG file per nested sheet.
  */
 export function generateNestedSVGs(
   result: NestingResult,
@@ -40,8 +35,7 @@ export function generateNestedSVGs(
 ): NestedSVGFile[] {
   const opts = { ...DEFAULT_NESTED_SVG_OPTIONS, ...options };
 
-  // Build lookup map
-  const componentMap: ComponentMap = new Map();
+  const componentMap = new Map<string, Component>();
   for (const c of components) {
     componentMap.set(c.id, c);
   }
@@ -50,58 +44,43 @@ export function generateNestedSVGs(
 
   for (const sheet of result.sheets) {
     const [bedW, bedH] = sheet.dimensions;
-
-    const layers: Record<string, string[]> = {
-      OUTSIDE_CUT: [],
-      DRILL_5MM: [],
-      POCKET_DADO: [],
-    };
+    const layers = createEmptyLayerBuckets<string>();
     const labels: string[] = [];
 
     for (const placement of sheet.placements) {
       const component = componentMap.get(placement.part.instanceId);
       if (!component) continue;
 
-      const svg = generateComponentSVG(component, placement.x, placement.y, opts);
+      const compLayers = generateComponentSVG(
+        component,
+        placement.x,
+        placement.y,
+        opts,
+        placement.part.rotated
+      );
 
-      if (svg.outsideCut) layers['OUTSIDE_CUT'].push(svg.outsideCut);
-      if (svg.drill) layers['DRILL_5MM'].push(svg.drill);
-      if (svg.pocket) layers['POCKET_DADO'].push(svg.pocket);
+      for (const layer of CNC_LAYER_ORDER) {
+        layers[layer].push(...compLayers[layer]);
+      }
 
       if (opts.includeLabels) {
+        const suffix = placement.part.rotated ? ' (R)' : '';
         labels.push(
           `<text x="${placement.x + placement.part.width / 2}" y="${placement.y + placement.part.height / 2}" ` +
             `text-anchor="middle" dominant-baseline="middle" ` +
-            `font-size="10" fill="#666">${placement.part.label}</text>`
+            `font-size="10" fill="#666">${placement.part.label}${suffix}</text>`
         );
       }
     }
 
-    const svgContent = `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg"
-     width="${bedW * opts.scale}mm"
-     height="${bedH * opts.scale}mm"
-     viewBox="0 0 ${bedW} ${bedH}">
-
-  <!-- Cabineato Nested Export - Sheet ${sheet.index + 1} (${sheet.materialThickness}mm) -->
-
-  <g id="OUTSIDE_CUT" fill="none" stroke="${LAYER_CONFIGS.OUTSIDE_CUT.color}" stroke-width="${opts.strokeWidth}">
-    ${layers['OUTSIDE_CUT'].join('\n    ')}
-  </g>
-
-  <g id="DRILL_5MM" fill="none" stroke="${LAYER_CONFIGS.DRILL_5MM.color}" stroke-width="${opts.strokeWidth}">
-    ${layers['DRILL_5MM'].join('\n    ')}
-  </g>
-
-  <g id="POCKET_DADO" fill="none" stroke="${LAYER_CONFIGS.POCKET_DADO.color}" stroke-width="${opts.strokeWidth}">
-    ${layers['POCKET_DADO'].join('\n    ')}
-  </g>
-
-  <g id="LABELS" class="labels">
-    ${labels.join('\n    ')}
-  </g>
-
-</svg>`;
+    const svgContent = buildSVGDocument(
+      bedW,
+      bedH,
+      layers,
+      labels,
+      opts,
+      `Cabineato Nested Export - Sheet ${sheet.index + 1} (${sheet.materialThickness}mm)`
+    );
 
     const thicknessStr = sheet.materialThickness.toString().replace('.', '_');
     files.push({

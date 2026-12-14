@@ -44,6 +44,8 @@ export interface CountersinkFeature {
   pilotDepth: number;
   /** Countersink depth in mm */
   countersinkDepth: number;
+  /** Countersink included angle in degrees (82° imperial or 90° metric) */
+  countersinkAngle?: 82 | 90;
   /** Position [x, y] relative to component origin */
   pos: Vector2;
   /** Purpose of the hole */
@@ -86,10 +88,11 @@ export type Feature = HoleFeature | CountersinkFeature | SlotFeature | NotchFeat
 /** Layer names for CNC export - each corresponds to a specific operation */
 export type CNCLayer =
   | 'OUTSIDE_CUT'       // External boundaries for through-cutting
+  | 'DRILL_3MM'         // Center points for 3mm pilot & hinge plate holes
+  | 'DRILL_4MM'         // Center points for 4mm slide & runner holes
   | 'DRILL_5MM'         // Center points for 5mm shelf pin drilling
-  | 'DRILL_3MM'         // Center points for 3mm pilot holes
-  | 'DRILL_8MM'         // Center points for 8mm hardware holes
-  | 'DRILL_35MM'        // Center points for 35mm hinge cups
+  | 'DRILL_8MM'         // Center points for 8mm hardware / peg socket holes
+  | 'DRILL_35MM'        // Center points for 35mm euro hinge cups
   | 'COUNTERSINK'       // Countersink locations
   | 'POCKET_DADO';      // Closed vectors for material subtraction
 
@@ -293,6 +296,8 @@ export interface AssemblyPredrillConfig {
   pilotDiameter: number;
   /** Countersink diameter in mm */
   countersinkDiameter: number;
+  /** Countersink included angle in degrees (82° imperial or 90° metric) */
+  countersinkAngle?: 82 | 90;
   /** Distance from panel edge for screws in mm */
   edgeDistance: number;
   /** Spacing between screws along panel length in mm */
@@ -517,8 +522,4 @@ export interface ComponentOutline {
 }
 
 /** Collection of outlines grouped by layer for export */
-export interface LayeredExport {
-  OUTSIDE_CUT: ComponentOutline[];
-  DRILL_5MM: ComponentOutline[];
-  POCKET_DADO: ComponentOutline[];
-}
+export type LayeredExport = Partial<Record<CNCLayer, ComponentOutline[]>>;

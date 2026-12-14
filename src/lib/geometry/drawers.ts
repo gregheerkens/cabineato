@@ -29,10 +29,10 @@ const DRAWER_BOX_THICKNESS = MATERIAL_THICKNESSES.HALF_INCH;
 const DEFAULT_DRAWER_BOTTOM_THICKNESS = MATERIAL_THICKNESSES.QUARTER_INCH;
 
 /** Dado depth for drawer bottom */
-const DRAWER_BOTTOM_DADO_DEPTH = 6;
+const DRAWER_BOTTOM_DADO_DEPTH = DRAWER_DEFAULTS.BOTTOM_DADO_DEPTH;
 
 /** Distance from bottom edge to drawer bottom dado */
-const DRAWER_BOTTOM_DADO_OFFSET = 12;
+const DRAWER_BOTTOM_DADO_OFFSET = DRAWER_DEFAULTS.BOTTOM_DADO_OFFSET;
 
 /**
  * Get the drawer bottom thickness from config
@@ -112,17 +112,19 @@ export function calculateDrawerDimensions(
   }
 
   // Calculate available height for drawers
-  const toeKickHeight = features.toeKick.enabled ? features.toeKick.height : 0;
   const availableHeight = interior.h;
 
   // Divide height evenly among drawers with gaps
-  const drawerGap = 3; // 3mm gap between drawers
+  const drawerGap = DRAWER_DEFAULTS.GAP;
   const totalGaps = totalDrawers - 1;
   const heightForDrawers = availableHeight - totalGaps * drawerGap;
   const drawerFrontHeight = heightForDrawers / totalDrawers;
 
   // Box height is slightly less than front height (leave clearance)
-  const boxHeight = Math.max(drawerFrontHeight - 25, DRAWER_DEFAULTS.MIN_HEIGHT);
+  const boxHeight = Math.max(
+    drawerFrontHeight - DRAWER_DEFAULTS.BOX_HEIGHT_CLEARANCE,
+    DRAWER_DEFAULTS.MIN_HEIGHT
+  );
 
   // Front dimensions include overlay
   const frontWidth = interior.w + 2 * overlayAmount;
@@ -209,11 +211,11 @@ export function generateDrawerFront(
   drawerIndex: number,
   totalDrawers: number
 ): Component {
-  const { globalBounds, material, features } = config;
+  const { material, features } = config;
   const dims = calculateDrawerDimensions(config, drawerIndex, totalDrawers);
 
   const toeKickHeight = features.toeKick.enabled ? features.toeKick.height : 0;
-  const drawerGap = 3;
+  const drawerGap = DRAWER_DEFAULTS.GAP;
   const overlayAmount = features.drawers.overlayAmount;
 
   // Calculate Y position (from bottom up)
@@ -252,12 +254,11 @@ export function generateDrawerSides(
   drawerIndex: number,
   totalDrawers: number
 ): Component[] {
-  const { globalBounds, material, features } = config;
-  const interior = calculateInteriorBounds(config);
+  const { material, features } = config;
   const dims = calculateDrawerDimensions(config, drawerIndex, totalDrawers);
 
   const toeKickHeight = features.toeKick.enabled ? features.toeKick.height : 0;
-  const drawerGap = 3;
+  const drawerGap = DRAWER_DEFAULTS.GAP;
   const slideWidth = getEffectiveSlideWidth(config);
 
   // Y position of drawer box
@@ -321,11 +322,11 @@ export function generateDrawerBack(
   drawerIndex: number,
   totalDrawers: number
 ): Component {
-  const { globalBounds, material, features } = config;
+  const { material, features } = config;
   const dims = calculateDrawerDimensions(config, drawerIndex, totalDrawers);
 
   const toeKickHeight = features.toeKick.enabled ? features.toeKick.height : 0;
-  const drawerGap = 3;
+  const drawerGap = DRAWER_DEFAULTS.GAP;
   const slideWidth = getEffectiveSlideWidth(config);
 
   // Y position of drawer box
@@ -363,11 +364,11 @@ export function generateDrawerBottom(
   drawerIndex: number,
   totalDrawers: number
 ): Component {
-  const { globalBounds, material, features } = config;
+  const { material, features } = config;
   const dims = calculateDrawerDimensions(config, drawerIndex, totalDrawers);
 
   const toeKickHeight = features.toeKick.enabled ? features.toeKick.height : 0;
-  const drawerGap = 3;
+  const drawerGap = DRAWER_DEFAULTS.GAP;
   const slideWidth = getEffectiveSlideWidth(config);
 
   // Y position of drawer box
@@ -458,10 +459,10 @@ export function validateDrawerConfig(config: AssemblyConfig): string[] {
 
   // Check that slides leave room for drawer box
   const boxWidth = interior.w - 2 * features.drawers.slideWidth;
-  if (boxWidth < 100) {
+  if (boxWidth < DRAWER_DEFAULTS.MIN_BOX_WIDTH) {
     errors.push(
       `Drawer box width (${boxWidth}mm) is too small after slide clearance. ` +
-        `Need at least 100mm.`
+        `Need at least ${DRAWER_DEFAULTS.MIN_BOX_WIDTH}mm.`
     );
   }
 

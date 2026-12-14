@@ -16,19 +16,19 @@ import type {
   SlotFeature,
   Vector2,
 } from '../types';
-import { BACK_PANEL_DEFAULTS, MATERIAL_THICKNESSES } from '../types/constants';
+import { BACK_PANEL_DEFAULTS } from '../types/constants';
+import { sidePanelX } from './predrills';
 
 /**
- * Get the back panel thickness from config
- * Uses secondary material if specified, otherwise falls back to backPanel.thickness
+ * Get the back panel thickness from config.
+ * Uses backPanel.thickness as the single source of truth, falling back to
+ * secondaryMaterial.backPanelThickness only if backPanel.thickness is unset.
  */
 function getBackPanelThickness(config: AssemblyConfig): number {
-  // If secondary material config specifies a thickness, use it
-  if (config.secondaryMaterial?.backPanelThickness !== undefined) {
-    return config.secondaryMaterial.backPanelThickness;
+  if (config.backPanel.thickness > 0) {
+    return config.backPanel.thickness;
   }
-  // Otherwise use the backPanel config thickness
-  return config.backPanel.thickness;
+  return config.secondaryMaterial?.backPanelThickness ?? 6;
 }
 
 /**
@@ -129,8 +129,9 @@ export function generateBackPanelDado(
   // Dado runs vertically along the side panel
   const toeKickHeight = features.toeKick.enabled ? features.toeKick.height : 0;
 
-  // Dado position from the rear edge of the panel
-  const dadoX = globalBounds.d - insetDistance - panelThickness / 2;
+  // Dado position from the rear edge of the panel (mirrored for right side panel)
+  const frontDist = globalBounds.d - insetDistance - panelThickness / 2;
+  const dadoX = sidePanelX(frontDist, globalBounds.d, side);
 
   // Dado runs from bottom (above toe kick) to top
   const startY = toeKickHeight;
@@ -155,8 +156,9 @@ export function generateBackPanelDado(
  */
 export function generateHorizontalBackPanelDado(
   config: AssemblyConfig,
-  panel: 'top' | 'bottom'
+  _panel: 'top' | 'bottom'
 ): SlotFeature {
+  void _panel;
   const { globalBounds, material, backPanel } = config;
   const carcassThickness = material.thickness;
   const dadoDepth = backPanel.dadoDepth ?? BACK_PANEL_DEFAULTS.DADO_DEPTH;
@@ -202,8 +204,6 @@ export function generateBackPanel(config: AssemblyConfig): Component | null {
     case 'none':
       return null;
     default:
-      // Type guard - should never reach here
-      const _exhaustive: never = backPanel.type;
       return null;
   }
 }

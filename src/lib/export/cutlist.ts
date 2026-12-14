@@ -1,25 +1,21 @@
 /**
  * Cut List Generator
  *
- * Generates a markdown-formatted cut list with all components and their dimensions.
- * This provides a human-readable reference for manual cutting or verification.
- *
- * Per AdditionalContext.md:
- * - Cut List: A markdown table listing every component, its final dimensions, and its label
+ * Generates a markdown-formatted cut list with all components and their true
+ * 2D flat cutting dimensions (via getFlatDimensions).
  */
 
-import type { Assembly, Component, ComponentRole } from '../types';
-import { formatAsInches, mmToInches } from '../types/constants';
+import type { Assembly, Component } from '../types';
+import { COMPONENT_GROUPS, formatAsInches } from '../types/constants';
+import { getFlatDimensions } from '../nesting/flatDimensions';
+import { downloadFile } from './utils';
 
-/**
- * Cut list export options
- */
 export interface CutListOptions {
   /** Include imperial measurements alongside metric */
   showImperial: boolean;
   /** Group components by role/type */
   groupByRole: boolean;
-  /** Include feature notes (holes, slots, etc.) */
+  /** Include feature notes (holes, countersinks, slots, etc.) */
   includeFeatures: boolean;
   /** Sort order for components */
   sortBy: 'label' | 'size' | 'role';
@@ -32,40 +28,6 @@ const DEFAULT_OPTIONS: CutListOptions = {
   sortBy: 'role',
 };
 
-/**
- * Component category for grouping
- */
-interface ComponentGroup {
-  name: string;
-  roles: ComponentRole[];
-}
-
-const COMPONENT_GROUPS: ComponentGroup[] = [
-  {
-    name: 'Carcass Panels',
-    roles: ['side_panel_left', 'side_panel_right', 'top_panel', 'bottom_panel'],
-  },
-  {
-    name: 'Back Panel',
-    roles: ['back_panel'],
-  },
-  {
-    name: 'Shelves',
-    roles: ['shelf', 'runner_strip'],
-  },
-  {
-    name: 'Drawer Components',
-    roles: ['drawer_front', 'drawer_side', 'drawer_back', 'drawer_bottom'],
-  },
-  {
-    name: 'Toe Kick',
-    roles: ['toe_kick_panel'],
-  },
-];
-
-/**
- * Format dimensions for display
- */
 function formatDimensions(
   dimensions: [number, number, number],
   showImperial: boolean
@@ -74,24 +36,17 @@ function formatDimensions(
   let result = `${w} × ${h} × ${d} mm`;
 
   if (showImperial) {
-    const wIn = formatAsInches(w);
-    const hIn = formatAsInches(h);
-    const dIn = formatAsInches(d);
-    result += ` (${wIn} × ${hIn} × ${dIn})`;
+    result += ` (${formatAsInches(w)} × ${formatAsInches(h)} × ${formatAsInches(d)})`;
   }
 
   return result;
 }
 
-/**
- * Format dimensions as Width × Height only (for 2D cut list)
- */
-function format2DDimensions(
-  dimensions: [number, number, number],
+function formatFlat2D(
+  component: Component,
   showImperial: boolean
 ): { width: string; height: string } {
-  const [w, h] = dimensions;
-
+  const { width: w, height: h } = getFlatDimensions(component);
   let width = `${w}`;
   let height = `${h}`;
 
@@ -103,17 +58,16 @@ function format2DDimensions(
   return { width, height };
 }
 
-/**
- * Get feature summary for a component
- */
 function getFeatureSummary(component: Component): string {
   const features: string[] = [];
 
   const holeCount = component.features.filter((f) => f.type === 'hole').length;
+  const csCount = component.features.filter((f) => f.type === 'countersink').length;
   const slotCount = component.features.filter((f) => f.type === 'slot').length;
   const notchCount = component.features.filter((f) => f.type === 'notch').length;
 
   if (holeCount > 0) features.push(`${holeCount} holes`);
+  if (csCount > 0) features.push(`${csCount} countersinks`);
   if (slotCount > 0) features.push(`${slotCount} slots`);
   if (notchCount > 0) features.push(`${notchCount} notches`);
 
@@ -121,7 +75,7 @@ function getFeatureSummary(component: Component): string {
 }
 
 /**
- * Calculate total material required
+ * Calculate total flat sheet area required per material thickness.
  */
 function calculateMaterialSummary(
   components: Component[]
@@ -130,21 +84,17 @@ function calculateMaterialSummary(
   let totalArea = 0;
 
   for (const comp of components) {
-    const [w, h] = comp.dimensions;
-    const area = (w * h) / 1000000; // Convert to m²
+    const { width, height } = getFlatDimensions(comp);
+    const area = (width * height) / 1_000_000; // mm² -> m²
     totalArea += area;
 
     const thickness = comp.materialThickness;
-    const existing = byThickness.get(thickness) || 0;
-    byThickness.set(thickness, existing + area);
+    byThickness.set(thickness, (byThickness.get(thickness) || 0) + area);
   }
 
   return { byThickness, totalArea };
 }
 
-/**
- * Sort components based on options
- */
 function sortComponents(
   components: Component[],
   sortBy: CutListOptions['sortBy']
@@ -157,27 +107,23 @@ function sortComponents(
       break;
     case 'size':
       sorted.sort((a, b) => {
-        const areaA = a.dimensions[0] * a.dimensions[1];
-        const areaB = b.dimensions[0] * b.dimensions[1];
-        return areaB - areaA; // Largest first
+        const flatA = getFlatDimensions(a);
+        const flatB = getFlatDimensions(b);
+        return flatB.width * flatB.height - flatA.width * flatA.height;
       });
       break;
-    case 'role':
-      // Sort by role order in COMPONENT_GROUPS
+    case 'role': {
       const roleOrder = COMPONENT_GROUPS.flatMap((g) => g.roles);
-      sorted.sort((a, b) => {
-        const indexA = roleOrder.indexOf(a.role);
-        const indexB = roleOrder.indexOf(b.role);
-        return indexA - indexB;
-      });
+      sorted.sort((a, b) => roleOrder.indexOf(a.role) - roleOrder.indexOf(b.role));
       break;
+    }
   }
 
   return sorted;
 }
 
 /**
- * Generate markdown cut list
+ * Generate markdown cut list.
  */
 export function generateCutList(
   assembly: Assembly,
@@ -188,17 +134,15 @@ export function generateCutList(
 
   const lines: string[] = [];
 
-  // Header
   lines.push('# Cabinet Cut List');
   lines.push('');
   lines.push(`Generated: ${new Date().toLocaleString()}`);
   lines.push('');
 
-  // Cabinet summary
   lines.push('## Cabinet Dimensions');
   lines.push('');
-  lines.push(`| Property | Value |`);
-  lines.push(`|----------|-------|`);
+  lines.push('| Property | Value |');
+  lines.push('|----------|-------|');
   lines.push(
     `| Overall Size | ${formatDimensions(
       [config.globalBounds.w, config.globalBounds.h, config.globalBounds.d],
@@ -215,48 +159,43 @@ export function generateCutList(
   lines.push(`| Back Panel | ${config.backPanel.type} (${config.backPanel.thickness}mm) |`);
   lines.push('');
 
-  // Material summary
   const { byThickness, totalArea } = calculateMaterialSummary(components);
   lines.push('## Material Required');
   lines.push('');
-  lines.push(`| Thickness | Area (m²) | Area (sq ft) |`);
-  lines.push(`|-----------|-----------|--------------|`);
+  lines.push('| Thickness | Area (m²) | Area (sq ft) |');
+  lines.push('|-----------|-----------|--------------|');
 
   for (const [thickness, area] of byThickness.entries()) {
-    const sqFt = area * 10.764; // Convert m² to sq ft
+    const sqFt = area * 10.764;
     lines.push(`| ${thickness}mm | ${area.toFixed(3)} | ${sqFt.toFixed(2)} |`);
   }
 
   lines.push(`| **Total** | **${totalArea.toFixed(3)}** | **${(totalArea * 10.764).toFixed(2)}** |`);
   lines.push('');
 
-  // Component list
   lines.push('## Components');
   lines.push('');
 
   if (opts.groupByRole) {
-    // Group by component type
     for (const group of COMPONENT_GROUPS) {
       const groupComponents = components.filter((c) => group.roles.includes(c.role));
-
       if (groupComponents.length === 0) continue;
 
       lines.push(`### ${group.name}`);
       lines.push('');
 
-      // Table header
       if (opts.includeFeatures) {
-        lines.push(`| Qty | Label | Width (mm) | Height (mm) | Thickness | Features |`);
-        lines.push(`|-----|-------|------------|-------------|-----------|----------|`);
+        lines.push('| Qty | Label | Width (mm) | Height (mm) | Thickness | Features |');
+        lines.push('|-----|-------|------------|-------------|-----------|----------|');
       } else {
-        lines.push(`| Qty | Label | Width (mm) | Height (mm) | Thickness |`);
-        lines.push(`|-----|-------|------------|-------------|-----------|`);
+        lines.push('| Qty | Label | Width (mm) | Height (mm) | Thickness |');
+        lines.push('|-----|-------|------------|-------------|-----------|');
       }
 
-      // Count duplicates
       const componentCounts = new Map<string, { component: Component; count: number }>();
       for (const comp of groupComponents) {
-        const key = `${comp.label}-${comp.dimensions.join('-')}`;
+        const flat = getFlatDimensions(comp);
+        const key = `${comp.label}-${flat.width}-${flat.height}-${comp.materialThickness}`;
         const existing = componentCounts.get(key);
         if (existing) {
           existing.count++;
@@ -265,10 +204,8 @@ export function generateCutList(
         }
       }
 
-      // Output rows
       for (const { component, count } of componentCounts.values()) {
-        const { width, height } = format2DDimensions(component.dimensions, opts.showImperial);
-
+        const { width, height } = formatFlat2D(component, opts.showImperial);
         if (opts.includeFeatures) {
           lines.push(
             `| ${count} | ${component.label} | ${width} | ${height} | ${component.materialThickness}mm | ${getFeatureSummary(component)} |`
@@ -283,20 +220,18 @@ export function generateCutList(
       lines.push('');
     }
   } else {
-    // Flat list
     const sorted = sortComponents(components, opts.sortBy);
 
     if (opts.includeFeatures) {
-      lines.push(`| # | Label | Width (mm) | Height (mm) | Thickness | Features |`);
-      lines.push(`|---|-------|------------|-------------|-----------|----------|`);
+      lines.push('| # | Label | Width (mm) | Height (mm) | Thickness | Features |');
+      lines.push('|---|-------|------------|-------------|-----------|----------|');
     } else {
-      lines.push(`| # | Label | Width (mm) | Height (mm) | Thickness |`);
-      lines.push(`|---|-------|------------|-------------|-----------|`);
+      lines.push('| # | Label | Width (mm) | Height (mm) | Thickness |');
+      lines.push('|---|-------|------------|-------------|-----------|');
     }
 
     sorted.forEach((component, index) => {
-      const { width, height } = format2DDimensions(component.dimensions, opts.showImperial);
-
+      const { width, height } = formatFlat2D(component, opts.showImperial);
       if (opts.includeFeatures) {
         lines.push(
           `| ${index + 1} | ${component.label} | ${width} | ${height} | ${component.materialThickness}mm | ${getFeatureSummary(component)} |`
@@ -311,7 +246,6 @@ export function generateCutList(
     lines.push('');
   }
 
-  // Footer with totals
   lines.push('---');
   lines.push('');
   lines.push(`**Total Components:** ${components.length}`);
@@ -321,41 +255,24 @@ export function generateCutList(
 }
 
 /**
- * Generate cut list and trigger download
+ * Generate cut list and trigger download.
  */
 export function downloadCutList(
   assembly: Assembly,
   filename: string = 'cutlist.md',
   options: Partial<CutListOptions> = {}
 ): void {
-  const markdown = generateCutList(assembly, options);
-  const blob = new Blob([markdown], { type: 'text/markdown' });
-  const url = URL.createObjectURL(blob);
-
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-
-  URL.revokeObjectURL(url);
+  downloadFile(generateCutList(assembly, options), filename, 'text/markdown');
 }
 
 /**
- * Generate a simplified cut list as plain text
+ * Generate a simplified cut list as plain text.
  */
 export function generateSimpleCutList(assembly: Assembly): string {
-  const lines: string[] = [];
-
-  lines.push('CUT LIST');
-  lines.push('=========');
-  lines.push('');
-
+  const lines: string[] = ['CUT LIST', '=========', ''];
   for (const component of assembly.components) {
-    const [w, h, d] = component.dimensions;
-    lines.push(`${component.label}: ${w} x ${h} x ${d} mm`);
+    const { width, height } = getFlatDimensions(component);
+    lines.push(`${component.label}: ${width} x ${height} x ${component.materialThickness} mm`);
   }
-
   return lines.join('\n');
 }

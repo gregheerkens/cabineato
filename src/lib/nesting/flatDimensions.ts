@@ -35,6 +35,8 @@ export function getFlatDimensions(component: Component): { width: number; height
       return { width: dimX, height: dimY };
 
     case 'shelf':
+    case 'adjustable_shelf':
+    case 'fixed_shelf':
       return { width: dimX, height: dimZ };
 
     case 'drawer_front':

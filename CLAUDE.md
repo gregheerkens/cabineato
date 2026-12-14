@@ -37,11 +37,12 @@ AssemblyConfig → validateConfig() → buildAssembly() → Assembly
 
 `buildAssembly()` in `assembly.ts` is the main orchestrator — a pure function: `(AssemblyConfig) => Assembly`. It calls generators in order:
 
-1. **Carcass** (`carcass.ts`) — Side panels, top, bottom. Butt joints: top/bottom width = overall width minus 2× material thickness.
-2. **Back Panel** (`backPanel.ts`) — Applied (nailed to rear) or inset (seated in dado). Inset mode adds dado features to side panels.
-3. **Shelves** (`shelves.ts`) — System 32 shelf pin holes (5mm at 32mm spacing, 37mm setback), fixed shelf dados, adjustable shelf components.
+1. **Carcass** (`carcass.ts`, `predrills.ts`, `stretchers.ts`) — Side panels (mirrored inside-face-up via `sidePanelX`), top, bottom, toe kick, front/back stretchers, rabbet joints, pocket hole marks, and assembly/slide pre-drills with 82°/90° countersinks.
+2. **Back Panel** (`backPanel.ts`) — Applied (nailed to rear) or inset (seated in dado). Inset mode adds mirrored dado features to side panels and horizontal dados to top/bottom.
+3. **Shelves** (`shelves.ts`) — System 32 shelf pin holes (5mm at 32mm spacing, 37mm setback), fixed shelf dados, adjustable shelf components, and wooden drawer runner strips.
 4. **Drawers** (`drawers.ts`) — Drawer boxes with fronts, sides, back, bottom, pull holes, slide mounting holes.
-5. **Dogbones** (`dogbone.ts`) — Automatic circular reliefs at internal 90° corners for CNC router bit clearance.
+5. **Doors** (`doors.ts`) — Slab doors with 35mm Euro hinge cup bores, side-panel plate holes, and undercut finger pull pockets.
+6. **Dogbones** (`dogbone.ts`) — Automatic circular reliefs at internal 90° corners for CNC router bit clearance.
 
 ### Type System (`src/lib/types/`)
 
@@ -56,7 +57,7 @@ AssemblyConfig → validateConfig() → buildAssembly() → Assembly
 
 ### CNC Layer Convention
 
-Layers map to CAM operations: `OUTSIDE_CUT`, `DRILL_SHELF_PIN`, `DRILL_ASSEMBLY`, `DRILL_SLIDE`, `COUNTERSINK`, `POCKET_DADO`.
+Layers map to CAM operations: `OUTSIDE_CUT`, `DRILL_3MM`, `DRILL_4MM`, `DRILL_5MM`, `DRILL_8MM`, `DRILL_35MM`, `COUNTERSINK`, `POCKET_DADO`.
 
 ### UI (`src/components/`)
 

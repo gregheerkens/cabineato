@@ -1,13 +1,13 @@
 /**
  * Dogbone Fillet Processor
  *
- * Adds circular reliefs (dogbones) at internal corners of slots and dados
- * so that square panels can seat fully when cut with a round bit.
+ * Adds circular reliefs (dogbones) at internal corners of slots, dados, and notches
+ * so that square mating panels seat fully when cut with a round CNC router bit.
  *
- * Per AdditionalContext.md:
- * - Bit Geometry: A round bit cannot cut a sharp internal 90° corner
- * - Dogbone Fillets: The engine must automatically add circular reliefs at corners
- *   of slots so square panels seat fully
+ * Geometry:
+ * For a 90° internal corner cut by a round bit of radius R, the circle's perimeter
+ * must pass through the sharp corner point. Moving the center along the 45° bisector
+ * by distance R (i.e., ±R/√2 on each axis) ensures dist(center, corner) === R.
  */
 
 import type { Vector2 } from '../types';
@@ -30,16 +30,11 @@ export interface DogboneFillet {
 }
 
 /**
- * Calculate the dogbone center position for a corner
+ * Calculate the dogbone center position for a corner.
  *
- * For a 90° internal corner, the dogbone is placed diagonally
- * into the corner at 45° from the corner point.
- *
- * @param corner - The corner point coordinates
- * @param bitRadius - Half the bit diameter
- * @param prevPoint - The previous point in the path
- * @param nextPoint - The next point in the path
- * @param direction - Direction strategy for the dogbone
+ * For a diagonal dogbone on a 90° corner, the center is placed at distance
+ * `bitRadius` along the angle bisector from the corner so the circle's
+ * perimeter passes directly through the corner vertex.
  */
 export function calculateDogboneCenter(
   corner: Vector2,
@@ -52,20 +47,17 @@ export function calculateDogboneCenter(
   const [px, py] = prevPoint;
   const [nx, ny] = nextPoint;
 
-  // Calculate vectors from corner to adjacent points
   const v1x = px - cx;
   const v1y = py - cy;
   const v2x = nx - cx;
   const v2y = ny - cy;
 
   if (direction === 'diagonal') {
-    // Diagonal dogbone: place at 45° bisector of the corner
-    // Normalize vectors
-    const len1 = Math.sqrt(v1x * v1x + v1y * v1y);
-    const len2 = Math.sqrt(v2x * v2x + v2y * v2y);
+    const len1 = Math.hypot(v1x, v1y);
+    const len2 = Math.hypot(v2x, v2y);
 
     if (len1 === 0 || len2 === 0) {
-      return corner; // Degenerate case
+      return corner;
     }
 
     const n1x = v1x / len1;
@@ -73,41 +65,30 @@ export function calculateDogboneCenter(
     const n2x = v2x / len2;
     const n2y = v2y / len2;
 
-    // Bisector direction (pointing into the material)
     const bisectorX = n1x + n2x;
     const bisectorY = n1y + n2y;
-    const bisectorLen = Math.sqrt(bisectorX * bisectorX + bisectorY * bisectorY);
+    const bisectorLen = Math.hypot(bisectorX, bisectorY);
 
     if (bisectorLen === 0) {
-      // Points are collinear, no corner
       return corner;
     }
 
-    // Normalize bisector
     const bx = bisectorX / bisectorLen;
     const by = bisectorY / bisectorLen;
 
-    // The dogbone center is offset from the corner along the bisector
-    // by bitRadius * sqrt(2) to ensure the circle touches the corner
-    const offset = bitRadius * Math.SQRT2;
-
-    return [cx + bx * offset, cy + by * offset];
+    // Distance = bitRadius ensures circle of radius bitRadius touches corner exactly
+    return [cx + bx * bitRadius, cy + by * bitRadius];
   } else if (direction === 'horizontal') {
-    // Horizontal dogbone: place along the horizontal edge
     const dirX = v1x !== 0 ? Math.sign(v1x) : Math.sign(v2x);
     return [cx + dirX * bitRadius, cy];
   } else {
-    // Vertical dogbone: place along the vertical edge
     const dirY = v1y !== 0 ? Math.sign(v1y) : Math.sign(v2y);
     return [cx, cy + dirY * bitRadius];
   }
 }
 
 /**
- * Determine if a corner is internal (concave) and needs a dogbone
- *
- * For a clockwise path, internal corners have the material on the right.
- * We use the cross product to determine the turn direction.
+ * Determine if a corner is internal (concave) for a counter-clockwise path.
  */
 export function isInternalCorner(
   prevPoint: Vector2,
@@ -118,29 +99,17 @@ export function isInternalCorner(
   const [cx, cy] = corner;
   const [nx, ny] = nextPoint;
 
-  // Vectors from corner to adjacent points
   const v1x = px - cx;
   const v1y = py - cy;
   const v2x = nx - cx;
   const v2y = ny - cy;
 
-  // Cross product (z-component)
   const cross = v1x * v2y - v1y * v2x;
-
-  // For a clockwise path, negative cross product = left turn = internal corner
-  // For counter-clockwise, positive cross product = right turn = internal corner
-  // We assume counter-clockwise paths (standard in CAD), so positive cross = internal
   return cross > 0;
 }
 
 /**
- * Generate dogbone fillets for a rectangular slot/pocket
- *
- * @param x - Left edge X coordinate
- * @param y - Bottom edge Y coordinate
- * @param width - Width of the slot
- * @param height - Height of the slot
- * @param bitDiameter - Diameter of the router bit
+ * Generate dogbone fillets for a rectangular slot/pocket (all 4 corners are internal).
  */
 export function generateRectangleDogbones(
   x: number,
@@ -152,23 +121,19 @@ export function generateRectangleDogbones(
   const bitRadius = bitDiameter / 2;
   const dogbones: DogboneFillet[] = [];
 
-  // Define the four corners (counter-clockwise from bottom-left)
   const corners: Vector2[] = [
-    [x, y],                    // Bottom-left
-    [x + width, y],            // Bottom-right
-    [x + width, y + height],   // Top-right
-    [x, y + height],           // Top-left
+    [x, y],
+    [x + width, y],
+    [x + width, y + height],
+    [x, y + height],
   ];
 
-  // For each corner, calculate the dogbone position
   for (let i = 0; i < 4; i++) {
     const prev = corners[(i + 3) % 4];
     const curr = corners[i];
     const next = corners[(i + 1) % 4];
 
-    // All corners of a rectangle are internal corners for a pocket
     const center = calculateDogboneCenter(curr, bitRadius, prev, next, 'diagonal');
-
     dogbones.push({
       center,
       radius: bitRadius,
@@ -180,16 +145,12 @@ export function generateRectangleDogbones(
 }
 
 /**
- * Generate dogbone fillets for a notch (like toe kick)
+ * Generate dogbone fillet for a corner notch (e.g. toe kick).
  *
- * A notch has only 2 internal corners (the inner corners)
- *
- * @param x - X position of the notch
- * @param y - Y position of the notch
- * @param width - Width of the notch
- * @param height - Height of the notch
- * @param corner - Which corner of the panel the notch is in
- * @param bitDiameter - Diameter of the router bit
+ * A rectangular corner notch has exactly 1 internal (concave) 90° corner —
+ * the inner corner where the two notch cuts meet inside the panel.
+ * The two outer corners where the notch meets the panel perimeter are external
+ * 270° corners that an outside-profile router bit cuts sharply without relief.
  */
 export function generateNotchDogbones(
   x: number,
@@ -200,97 +161,41 @@ export function generateNotchDogbones(
   bitDiameter: number
 ): DogboneFillet[] {
   const bitRadius = bitDiameter / 2;
-  const dogbones: DogboneFillet[] = [];
+  const step = bitRadius / Math.SQRT2;
 
-  // The two internal corners depend on which corner the notch is in
-  let internalCorners: { pos: Vector2; prev: Vector2; next: Vector2 }[] = [];
+  // Inner concave corner + direction back toward the open notch space
+  let center: Vector2;
 
   switch (corner) {
     case 'bottom-left':
-      // Notch removes bottom-left corner
-      // Internal corners at (x+width, y) and (x, y+height)
-      internalCorners = [
-        {
-          pos: [x + width, y],
-          prev: [x + width, y - 1], // extends down (outside notch)
-          next: [x, y],             // goes left along bottom
-        },
-        {
-          pos: [x, y + height],
-          prev: [x, y],             // comes from below
-          next: [x - 1, y + height], // extends left (outside notch)
-        },
-      ];
+      // Inner corner is (x + width, y + height); open notch is toward (-x, -y)
+      center = [x + width - step, y + height - step];
       break;
-
     case 'bottom-right':
-      internalCorners = [
-        {
-          pos: [x, y],
-          prev: [x + width, y],
-          next: [x, y - 1],
-        },
-        {
-          pos: [x + width, y + height],
-          prev: [x + width + 1, y + height],
-          next: [x + width, y],
-        },
-      ];
+      // Inner corner is (x, y + height); open notch is toward (+x, -y)
+      center = [x + step, y + height - step];
       break;
-
     case 'top-left':
-      internalCorners = [
-        {
-          pos: [x, y],
-          prev: [x - 1, y],
-          next: [x, y + height],
-        },
-        {
-          pos: [x + width, y + height],
-          prev: [x, y + height],
-          next: [x + width, y + height + 1],
-        },
-      ];
+      // Inner corner is (x + width, y); open notch is toward (-x, +y)
+      center = [x + width - step, y + step];
       break;
-
     case 'top-right':
-      internalCorners = [
-        {
-          pos: [x + width, y],
-          prev: [x + width, y + height],
-          next: [x + width + 1, y],
-        },
-        {
-          pos: [x, y + height],
-          prev: [x, y + height + 1],
-          next: [x + width, y + height],
-        },
-      ];
+      // Inner corner is (x, y); open notch is toward (+x, +y)
+      center = [x + step, y + step];
       break;
   }
 
-  for (let i = 0; i < internalCorners.length; i++) {
-    const { pos, prev, next } = internalCorners[i];
-    const center = calculateDogboneCenter(pos, bitRadius, prev, next, 'diagonal');
-
-    dogbones.push({
+  return [
+    {
       center,
       radius: bitRadius,
-      cornerIndex: i,
-    });
-  }
-
-  return dogbones;
+      cornerIndex: 0,
+    },
+  ];
 }
 
 /**
- * Apply dogbone fillets to a path
- *
- * Returns the modified path with dogbone arcs at internal corners.
- * This is used when generating the actual toolpath geometry.
- *
- * @param path - The original path points (closed polygon assumed)
- * @param bitDiameter - Diameter of the router bit
+ * Apply dogbone fillets to a closed counter-clockwise path.
  */
 export function applyDogbonesToPath(
   path: Vector2[],
@@ -309,13 +214,10 @@ export function applyDogbonesToPath(
     const curr = path[i];
     const next = path[(i + 1) % path.length];
 
-    // Add current point
     modifiedPath.push(curr);
 
-    // Check if this is an internal corner that needs a dogbone
     if (isInternalCorner(prev, curr, next)) {
       const center = calculateDogboneCenter(curr, bitRadius, prev, next, 'diagonal');
-
       dogbones.push({
         center,
         radius: bitRadius,

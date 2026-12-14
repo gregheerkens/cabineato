@@ -10,7 +10,7 @@ export {
   validateConfig,
   recalculateAssembly,
   getAssemblySummary,
-  getComponentsByLayer,
+  getLayerFeatureCounts,
   type ValidationResult,
 } from './assembly';
 
@@ -69,11 +69,23 @@ export {
   validateDoorConfig,
 } from './doors';
 
-// Front stretcher generation
+// Stretcher generation
 export {
+  generateBackStretchers,
   generateFrontStretchers,
   generateStretcherAttachmentHoles,
-} from './carcass';
+} from './stretchers';
+
+// Pre-drill & registration mark generation
+export {
+  generateAssemblyPredrillsForEdge,
+  generateSidePanelAssemblyPredrills,
+  generateSlidePredrillsForDrawer,
+  generateSidePanelSlidePredrills,
+  generatePocketHoleMarks,
+  calculateDrawerBottomPositions,
+  sidePanelX,
+} from './predrills';
 
 // Dogbone fillets
 export {
@@ -89,6 +101,8 @@ export {
 // Layer utilities
 export {
   LAYER_CONFIGS,
+  CNC_LAYER_ORDER,
+  getLayerForHole,
   getLayerConfig,
   getAllLayerNames,
   isValidLayerName,

@@ -50,6 +50,7 @@ export type {
 
 // Constants
 export {
+  APP_VERSION,
   SYSTEM_32,
   CNC_LAYERS,
   MATERIAL_THICKNESSES,
@@ -61,6 +62,7 @@ export {
   BACK_PANEL_DEFAULTS,
   DADO_DEFAULTS,
   ASSEMBLY_PREDRILL_DEFAULTS,
+  calculateCountersinkDepth,
   SLIDE_HARDWARE_DEFAULTS,
   SHELF_RUNNER_DEFAULTS,
   DEFAULT_MATERIAL,
@@ -88,6 +90,9 @@ export {
   DEFAULT_ASSEMBLY_PREDRILLS,
   DEFAULT_SLIDE_PREDRILLS,
   DEFAULT_ASSEMBLY_CONFIG,
+  COMPONENT_GROUPS,
+  mergeAssemblyConfig,
+  CABINET_PRESETS,
   BED_SIZES,
   NESTING_DEFAULTS,
   DEFAULT_NESTING_CONFIG,
@@ -95,4 +100,6 @@ export {
   mmToInches,
   inchesToMm,
   formatAsInches,
+  type ComponentGroup,
+  type CabinetPreset,
 } from './constants';

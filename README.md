@@ -4,12 +4,13 @@ A parametric web application for generating "rough and ready" cabinetry and util
 
 ## Features
 
-- **Parametric Cabinet Generation**: Configure dimensions, materials, and features
-- **CNC-Ready Export**: SVG and DXF with layered output for Vectric and other CAM software
-- **3D Preview**: Real-time visualization of cabinet assembly
-- **System 32 Support**: Standard 5mm shelf pin holes at 32mm spacing
+- **Parametric Cabinet Generation**: Configure dimensions, materials, carcass joints, stretchers, doors, drawers, shelves, and toe kicks
+- **CNC-Ready Multi-Layer Export**: SVG and DXF grouped by CAM operation (`OUTSIDE_CUT`, `DRILL_3MM`, `DRILL_4MM`, `DRILL_5MM`, `DRILL_8MM`, `DRILL_35MM`, `COUNTERSINK`, `POCKET_DADO`)
+- **Sheet Nesting**: FFDH bin packing across 4'×4', 4'×8', or custom CNC beds with rotation-aware SVG/DXF export
+- **3D Preview**: Real-time Three.js visualization with exploded view, toe-kick notch geometry, and Cut List click-to-highlight
+- **System 32 & Euro Hinges**: 5mm shelf pin holes at 32mm spacing, 35mm hinge cup bores, and mirrored side-panel handedness
 - **Dogbone Fillets**: Automatic corner relief for CNC routing
-- **Cut List Generation**: Markdown-formatted parts list
+- **Presets & Persistence**: Quick cabinet presets, `localStorage` auto-save, JSON config save/load, and Markdown cut list export
 
 ### Shelf Options
 - **Adjustable Shelves**: System 32 pin holes for repositionable shelves
@@ -28,11 +29,11 @@ A parametric web application for generating "rough and ready" cabinetry and util
 
 ## Tech Stack
 
-- **Framework**: Next.js 14 (App Router)
-- **Language**: TypeScript
-- **Styling**: Tailwind CSS
+- **Framework**: Next.js 16 (App Router)
+- **Language**: TypeScript (strict)
+- **Styling**: Tailwind CSS 4
 - **Geometry**: Maker.js
-- **3D Rendering**: Three.js via React Three Fiber
+- **3D Rendering**: Three.js via React Three Fiber + Drei
 - **Testing**: Vitest
 
 ## Getting Started
@@ -86,11 +87,13 @@ Exports follow Vectric-compatible layer naming:
 | Layer | Purpose |
 |-------|---------|
 | `OUTSIDE_CUT` | External boundaries for through-cutting |
-| `DRILL_5MM` | Shelf pin holes (System 32) |
-| `DRILL_3MM` | Pilot holes for assembly |
-| `DRILL_8MM` | Drawer pull holes |
-| `POCKET_DADO` | Closed vectors for dados/grooves |
-| `COUNTERSINK` | Countersink locations |
+| `DRILL_3MM` | 3mm pilot & hinge plate holes |
+| `DRILL_4MM` | 4mm slide & runner mounting holes |
+| `DRILL_5MM` | 5mm shelf pin (System 32) & pull holes |
+| `DRILL_8MM` | 8mm hardware & peg socket bores |
+| `DRILL_35MM` | 35mm Euro hinge cup bores |
+| `COUNTERSINK` | 82° / 90° countersink recesses |
+| `POCKET_DADO` | Closed vectors for dados, rabbets, and undercuts |
 
 ## Cabinet Features
 

@@ -15,11 +15,11 @@ import type {
   SlotFeature,
   Feature,
   DoorHanding,
-  DoorUndercutEdge,
   DoorHingeConfig,
   DoorUndercutConfig,
 } from '../types';
 import { calculateInteriorBounds } from './carcass';
+import { sidePanelX } from './predrills';
 import { EURO_HINGE_DEFAULTS, DOOR_DEFAULTS } from '../types/constants';
 
 /**
@@ -327,7 +327,6 @@ export function generateSidePanelHingePlateHoles(
   }
   // Pair: both sides get plate holes
 
-  const panelHeight = config.globalBounds.h;
   const panelDepth = config.globalBounds.d;
   const hingeConfig = doors.hinges;
 
@@ -337,8 +336,8 @@ export function generateSidePanelHingePlateHoles(
 
   const holes: HoleFeature[] = [];
 
-  // X position: SIDE_OFFSET from front edge of side panel
-  const xPos = EURO_HINGE_DEFAULTS.SIDE_OFFSET;
+  // X position: SIDE_OFFSET from front edge of side panel (mirrored for right side)
+  const xPos = sidePanelX(EURO_HINGE_DEFAULTS.SIDE_OFFSET, panelDepth, side);
 
   // Y positions mirror the door hinge positions
   // Door Y is relative to door, which has overlay offset from cabinet interior

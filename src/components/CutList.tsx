@@ -3,84 +3,83 @@
 /**
  * Cut List Component
  *
- * Displays a formatted cut list for the assembly.
+ * Displays all components grouped by role with true 2D flat cutting dimensions,
+ * feature badges, and click-to-highlight integration with Preview3D.
  */
 
 import React from 'react';
-import type { Assembly, Component, ComponentRole } from '@/lib/types';
-import { formatAsInches } from '@/lib/types';
+import type { Assembly, Component } from '@/lib/types';
+import { COMPONENT_GROUPS, formatAsInches } from '@/lib/types';
+import { getFlatDimensions } from '@/lib/nesting/flatDimensions';
 
 interface CutListProps {
   assembly: Assembly;
   showImperial?: boolean;
+  selectedComponentId?: string;
+  onSelectComponent?: (id: string) => void;
   className?: string;
 }
 
-/**
- * Component group configuration
- */
-const GROUPS: { name: string; roles: ComponentRole[] }[] = [
-  {
-    name: 'Carcass',
-    roles: ['side_panel_left', 'side_panel_right', 'top_panel', 'bottom_panel', 'back_stretcher', 'front_stretcher'],
-  },
-  { name: 'Back', roles: ['back_panel'] },
-  { name: 'Shelves', roles: ['shelf', 'runner_strip'] },
-  {
-    name: 'Drawers',
-    roles: ['drawer_front', 'drawer_side', 'drawer_back', 'drawer_bottom'],
-  },
-  {
-    name: 'Doors',
-    roles: ['door_slab'],
-  },
-  {
-    name: 'Toe Kick',
-    roles: ['toe_kick_panel'],
-  },
-];
-
-/**
- * Format a single dimension with optional imperial
- */
 function formatDim(mm: number, showImperial: boolean): string {
+  const rounded = Number.isInteger(mm) ? `${mm}` : mm.toFixed(1);
   if (showImperial) {
-    return `${mm} (${formatAsInches(mm)})`;
+    return `${rounded} (${formatAsInches(mm)})`;
   }
-  return `${mm}`;
+  return rounded;
 }
 
-/**
- * Count components by label (for quantity display)
- */
+function getFeatureBadges(component: Component): string[] {
+  const badges: string[] = [];
+  const holes = component.features.filter((f) => f.type === 'hole').length;
+  const countersinks = component.features.filter((f) => f.type === 'countersink').length;
+  const slots = component.features.filter((f) => f.type === 'slot').length;
+  const notches = component.features.filter((f) => f.type === 'notch').length;
+
+  if (holes > 0) badges.push(`${holes}h`);
+  if (countersinks > 0) badges.push(`${countersinks}cs`);
+  if (slots > 0) badges.push(`${slots}d`);
+  if (notches > 0) badges.push(`${notches}n`);
+  return badges;
+}
+
 function countByLabel(
   components: Component[]
-): Map<string, { component: Component; count: number }> {
-  const map = new Map<string, { component: Component; count: number }>();
+): Map<string, { component: Component; count: number; ids: string[] }> {
+  const map = new Map<string, { component: Component; count: number; ids: string[] }>();
 
   for (const comp of components) {
-    const key = `${comp.label}-${comp.dimensions.join('-')}`;
+    const flat = getFlatDimensions(comp);
+    const key = `${comp.label}-${flat.width}-${flat.height}-${comp.materialThickness}`;
     const existing = map.get(key);
     if (existing) {
       existing.count++;
+      existing.ids.push(comp.id);
     } else {
-      map.set(key, { component: comp, count: 1 });
+      map.set(key, { component: comp, count: 1, ids: [comp.id] });
     }
   }
 
   return map;
 }
 
-export function CutList({ assembly, showImperial = false, className = '' }: CutListProps) {
+export function CutList({
+  assembly,
+  showImperial = false,
+  selectedComponentId,
+  onSelectComponent,
+  className = '',
+}: CutListProps) {
   return (
     <div className={`bg-white rounded-lg shadow-sm p-4 ${className}`}>
-      <h2 className="text-lg font-semibold text-gray-900 mb-4">Cut List</h2>
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="text-lg font-semibold text-gray-900">Cut List</h2>
+        <span className="text-xs text-gray-400">Flat 2D dims (mm)</span>
+      </div>
 
-      {GROUPS.map((group) => {
+      {COMPONENT_GROUPS.map((group) => {
         const groupComponents = assembly.components.filter((c) =>
           group.roles.includes(c.role)
         );
-
         if (groupComponents.length === 0) return null;
 
         const counted = countByLabel(groupComponents);
@@ -99,31 +98,51 @@ export function CutList({ assembly, showImperial = false, className = '' }: CutL
                 </tr>
               </thead>
               <tbody>
-                {Array.from(counted.values()).map(({ component, count }, i) => (
-                  <tr key={i} className="border-b border-gray-100">
-                    <td className="py-1 text-gray-900">{count}</td>
-                    <td className="py-1 text-gray-900">{component.label}</td>
-                    <td className="py-1 text-right text-gray-600">
-                      {formatDim(component.dimensions[0], showImperial)}
-                    </td>
-                    <td className="py-1 text-right text-gray-600">
-                      {formatDim(component.dimensions[1], showImperial)}
-                    </td>
-                    <td className="py-1 text-right text-gray-600">
-                      {component.materialThickness}
-                    </td>
-                  </tr>
-                ))}
+                {Array.from(counted.values()).map(({ component, count, ids }) => {
+                  const flat = getFlatDimensions(component);
+                  const isSelected = selectedComponentId
+                    ? ids.includes(selectedComponentId)
+                    : false;
+                  const badges = getFeatureBadges(component);
+
+                  return (
+                    <tr
+                      key={component.id}
+                      onClick={() => onSelectComponent?.(isSelected ? '' : component.id)}
+                      className={`border-b border-gray-100 cursor-pointer transition-colors ${
+                        isSelected ? 'bg-blue-50' : 'hover:bg-gray-50'
+                      }`}
+                    >
+                      <td className="py-1.5 text-gray-900">{count}</td>
+                      <td className="py-1.5 text-gray-900">
+                        <span>{component.label}</span>
+                        {badges.length > 0 && (
+                          <span className="ml-1.5 text-[10px] text-gray-400 font-mono">
+                            {badges.join(' ')}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-1.5 text-right text-gray-600 tabular-nums">
+                        {formatDim(flat.width, showImperial)}
+                      </td>
+                      <td className="py-1.5 text-right text-gray-600 tabular-nums">
+                        {formatDim(flat.height, showImperial)}
+                      </td>
+                      <td className="py-1.5 text-right text-gray-600 tabular-nums">
+                        {component.materialThickness}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         );
       })}
 
-      <div className="mt-4 pt-4 border-t border-gray-200">
-        <p className="text-sm text-gray-500">
-          Total components: {assembly.components.length}
-        </p>
+      <div className="mt-4 pt-4 border-t border-gray-200 flex items-center justify-between text-xs text-gray-500">
+        <span>Total components: {assembly.components.length}</span>
+        <span className="font-mono">h=holes cs=c&apos;sink d=dado n=notch</span>
       </div>
     </div>
   );

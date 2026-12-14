@@ -1,14 +1,19 @@
 /**
  * Nested DXF Export
  *
- * Generates one DXF per sheet, with parts positioned at their
- * nested coordinates. Preserves CNC layers.
+ * Generates one DXF per sheet, with parts positioned (and rotated when nested
+ * with rotation) at their exact sheet coordinates. Preserves all CNC layers.
  */
 
 import makerjs from 'makerjs';
 import type { NestingResult } from '../nesting';
-import type { Component } from '../types';
-import { generateComponentModel, type DXFExportOptions } from './dxf';
+import type { CNCLayer, Component } from '../types';
+import { CNC_LAYER_ORDER } from '../geometry/layers';
+import {
+  placeComponentInDXFLayers,
+  assembleDXFRootModel,
+  type DXFExportOptions,
+} from './dxf';
 
 const DEFAULT_NESTED_DXF_OPTIONS: DXFExportOptions = {
   includeDogbones: true,
@@ -17,15 +22,13 @@ const DEFAULT_NESTED_DXF_OPTIONS: DXFExportOptions = {
   margin: 10,
 };
 
-type ComponentMap = Map<string, Component>;
-
 export interface NestedDXFFile {
   filename: string;
   content: string;
 }
 
 /**
- * Generate one DXF file per sheet.
+ * Generate one layered DXF file per nested sheet.
  */
 export function generateNestedDXFs(
   result: NestingResult,
@@ -34,7 +37,7 @@ export function generateNestedDXFs(
 ): NestedDXFFile[] {
   const opts = { ...DEFAULT_NESTED_DXF_OPTIONS, ...options };
 
-  const componentMap: ComponentMap = new Map();
+  const componentMap = new Map<string, Component>();
   for (const c of components) {
     componentMap.set(c.id, c);
   }
@@ -42,44 +45,26 @@ export function generateNestedDXFs(
   const files: NestedDXFFile[] = [];
 
   for (const sheet of result.sheets) {
-    const model: makerjs.IModel = {
-      models: {},
-      units: opts.units === 'mm' ? makerjs.unitType.Millimeter : makerjs.unitType.Inch,
-    };
-
-    const outsideCutLayer: makerjs.IModel = { models: {} };
-    const drillLayer: makerjs.IModel = { models: {} };
-    const pocketLayer: makerjs.IModel = { models: {} };
+    const targetLayers = {} as Record<CNCLayer, makerjs.IModel>;
+    for (const layer of CNC_LAYER_ORDER) {
+      targetLayers[layer] = { models: {} };
+    }
 
     for (const placement of sheet.placements) {
       const component = componentMap.get(placement.part.instanceId);
       if (!component) continue;
 
-      const { outline, holes, pockets } = generateComponentModel(component, opts);
-
-      makerjs.model.move(outline, [placement.x, placement.y]);
-      makerjs.model.move(holes, [placement.x, placement.y]);
-      makerjs.model.move(pockets, [placement.x, placement.y]);
-
-      outsideCutLayer.models![component.id] = outline;
-
-      if (Object.keys(holes.models || {}).length > 0) {
-        drillLayer.models![`${component.id}_holes`] = holes;
-      }
-
-      if (Object.keys(pockets.models || {}).length > 0) {
-        pocketLayer.models![`${component.id}_pockets`] = pockets;
-      }
+      placeComponentInDXFLayers(
+        component,
+        placement.x,
+        placement.y,
+        opts,
+        targetLayers,
+        placement.part.rotated
+      );
     }
 
-    outsideCutLayer.layer = 'OUTSIDE_CUT';
-    drillLayer.layer = 'DRILL_5MM';
-    pocketLayer.layer = 'POCKET_DADO';
-
-    model.models!['OUTSIDE_CUT'] = outsideCutLayer;
-    model.models!['DRILL_5MM'] = drillLayer;
-    model.models!['POCKET_DADO'] = pocketLayer;
-
+    const model = assembleDXFRootModel(targetLayers, opts.units);
     const dxfContent = makerjs.exporter.toDXF(model);
 
     const thicknessStr = sheet.materialThickness.toString().replace('.', '_');

@@ -8,6 +8,7 @@
 import type {
   AssemblyConfig,
   CNCLayer,
+  ComponentRole,
   MaterialConfig,
   SecondaryMaterialConfig,
   MachiningConfig,
@@ -28,6 +29,8 @@ import type {
   AssemblyPredrillConfig,
   SlidePredrillConfig,
 } from './assembly';
+
+export const APP_VERSION = '0.2.0';
 
 // ============================================================================
 // System 32 Constants (European Cabinet Standard)
@@ -68,8 +71,9 @@ export const SYSTEM_32 = {
  */
 export const CNC_LAYERS: Record<CNCLayer, string> = {
   OUTSIDE_CUT: 'OUTSIDE_CUT',
-  DRILL_5MM: 'DRILL_5MM',
   DRILL_3MM: 'DRILL_3MM',
+  DRILL_4MM: 'DRILL_4MM',
+  DRILL_5MM: 'DRILL_5MM',
   DRILL_8MM: 'DRILL_8MM',
   DRILL_35MM: 'DRILL_35MM',
   COUNTERSINK: 'COUNTERSINK',
@@ -127,6 +131,16 @@ export const DRAWER_DEFAULTS = {
   HALF_OVERLAY: 9.5,
   /** Minimum drawer height in mm */
   MIN_HEIGHT: 50,
+  /** Vertical gap between adjacent drawer fronts in mm */
+  GAP: 3,
+  /** Vertical clearance between drawer box and front height in mm */
+  BOX_HEIGHT_CLEARANCE: 25,
+  /** Dado depth for drawer bottom in mm */
+  BOTTOM_DADO_DEPTH: 6,
+  /** Distance from bottom edge to drawer bottom dado in mm */
+  BOTTOM_DADO_OFFSET: 12,
+  /** Minimum drawer box exterior width in mm */
+  MIN_BOX_WIDTH: 100,
 } as const;
 
 // ============================================================================
@@ -154,13 +168,28 @@ export const ASSEMBLY_PREDRILL_DEFAULTS = {
   PILOT_DIAMETER: 3,
   /** Standard countersink diameter in mm */
   COUNTERSINK_DIAMETER: 8,
-  /** Countersink depth in mm */
-  COUNTERSINK_DEPTH: 4,
+  /** Default countersink included angle in degrees (82° US/imperial standard) */
+  COUNTERSINK_ANGLE: 82 as 82 | 90,
   /** Distance from panel edge for screws in mm */
   EDGE_DISTANCE: 25,
   /** Spacing between screws along panel in mm */
   SCREW_SPACING: 200,
 } as const;
+
+/**
+ * Calculate countersink cone apex depth from material surface for a given
+ * top diameter and included bit angle (82° imperial or 90° metric).
+ *
+ * Formula: depth = (diameter / 2) / tan(angle / 2)
+ */
+export function calculateCountersinkDepth(
+  countersinkDiameter: number,
+  angleDegrees: 82 | 90 = ASSEMBLY_PREDRILL_DEFAULTS.COUNTERSINK_ANGLE
+): number {
+  const halfAngleRad = ((angleDegrees / 2) * Math.PI) / 180;
+  const depth = (countersinkDiameter / 2) / Math.tan(halfAngleRad);
+  return Math.round(depth * 1000) / 1000;
+}
 
 // ============================================================================
 // Pocket Hole Constants
@@ -456,6 +485,7 @@ export const DEFAULT_ASSEMBLY_PREDRILLS: AssemblyPredrillConfig = {
   countersink: true,
   pilotDiameter: ASSEMBLY_PREDRILL_DEFAULTS.PILOT_DIAMETER,
   countersinkDiameter: ASSEMBLY_PREDRILL_DEFAULTS.COUNTERSINK_DIAMETER,
+  countersinkAngle: ASSEMBLY_PREDRILL_DEFAULTS.COUNTERSINK_ANGLE,
   edgeDistance: ASSEMBLY_PREDRILL_DEFAULTS.EDGE_DISTANCE,
   screwSpacing: ASSEMBLY_PREDRILL_DEFAULTS.SCREW_SPACING,
 };
@@ -526,6 +556,206 @@ export const DEFAULT_NESTING_CONFIG = {
   allowRotation: true,
   bitDiameter: BIT_DIAMETERS.QUARTER_INCH,
 } as const;
+
+// ============================================================================
+// Component Grouping (Shared by Cut List Export & UI)
+// ============================================================================
+
+export interface ComponentGroup {
+  name: string;
+  roles: ComponentRole[];
+}
+
+export const COMPONENT_GROUPS: ComponentGroup[] = [
+  {
+    name: 'Carcass',
+    roles: [
+      'side_panel_left',
+      'side_panel_right',
+      'top_panel',
+      'bottom_panel',
+      'back_stretcher',
+      'front_stretcher',
+    ],
+  },
+  {
+    name: 'Back Panel',
+    roles: ['back_panel'],
+  },
+  {
+    name: 'Shelves & Runners',
+    roles: ['adjustable_shelf', 'fixed_shelf', 'shelf', 'runner_strip'],
+  },
+  {
+    name: 'Drawers',
+    roles: ['drawer_front', 'drawer_side', 'drawer_back', 'drawer_bottom'],
+  },
+  {
+    name: 'Doors',
+    roles: ['door_slab'],
+  },
+  {
+    name: 'Toe Kick',
+    roles: ['toe_kick_panel'],
+  },
+];
+
+// ============================================================================
+// Config Deep-Merge Helper
+// ============================================================================
+
+/**
+ * Deeply merge a partial AssemblyConfig update into a base config.
+ * Single source of truth used by useAssembly, recalculateAssembly, and tests.
+ */
+export function mergeAssemblyConfig(
+  base: AssemblyConfig,
+  updates: Partial<AssemblyConfig>
+): AssemblyConfig {
+  return {
+    ...base,
+    ...updates,
+    globalBounds: {
+      ...base.globalBounds,
+      ...(updates.globalBounds || {}),
+    },
+    material: {
+      ...base.material,
+      ...(updates.material || {}),
+    },
+    secondaryMaterial: {
+      ...base.secondaryMaterial,
+      ...(updates.secondaryMaterial || {}),
+    },
+    machining: {
+      ...base.machining,
+      ...(updates.machining || {}),
+    },
+    backPanel: {
+      ...base.backPanel,
+      ...(updates.backPanel || {}),
+    },
+    features: {
+      shelves: {
+        ...base.features.shelves,
+        ...(updates.features?.shelves || {}),
+      },
+      drawers: {
+        ...base.features.drawers,
+        ...(updates.features?.drawers || {}),
+      },
+      doors: {
+        ...base.features.doors,
+        ...(updates.features?.doors || {}),
+      },
+      toeKick: {
+        ...base.features.toeKick,
+        ...(updates.features?.toeKick || {}),
+      },
+      carcassJoint: {
+        ...base.features.carcassJoint,
+        ...(updates.features?.carcassJoint || {}),
+      },
+      backStretchers: {
+        ...base.features.backStretchers,
+        ...(updates.features?.backStretchers || {}),
+      },
+      frontStretchers: {
+        ...base.features.frontStretchers,
+        ...(updates.features?.frontStretchers || {}),
+      },
+    },
+    predrills: {
+      assembly: {
+        ...base.predrills.assembly,
+        ...(updates.predrills?.assembly || {}),
+      },
+      slides: {
+        ...base.predrills.slides,
+        ...(updates.predrills?.slides || {}),
+      },
+    },
+  };
+}
+
+// ============================================================================
+// Cabinet Presets
+// ============================================================================
+
+export interface CabinetPreset {
+  id: string;
+  name: string;
+  description: string;
+  config: AssemblyConfig;
+}
+
+export const CABINET_PRESETS: CabinetPreset[] = [
+  {
+    id: 'base_cabinet',
+    name: 'Base Cabinet',
+    description: '600×720×560mm with toe kick & 2 adjustable shelves',
+    config: DEFAULT_ASSEMBLY_CONFIG,
+  },
+  {
+    id: 'wall_cabinet',
+    name: 'Wall Cabinet',
+    description: '600×720×320mm, no toe kick, double doors & back stretchers',
+    config: mergeAssemblyConfig(DEFAULT_ASSEMBLY_CONFIG, {
+      globalBounds: { w: 600, h: 720, d: 320 },
+      features: {
+        ...DEFAULT_ASSEMBLY_CONFIG.features,
+        toeKick: { ...DEFAULT_TOE_KICK, enabled: false },
+        backStretchers: { ...DEFAULT_BACK_STRETCHERS, enabled: true },
+        doors: { ...DEFAULT_DOORS, enabled: true, count: 2 },
+      },
+    }),
+  },
+  {
+    id: 'drawer_bank',
+    name: '4-Drawer Bank',
+    description: '600×720×560mm with 4 drawers & slide pre-drills',
+    config: mergeAssemblyConfig(DEFAULT_ASSEMBLY_CONFIG, {
+      features: {
+        ...DEFAULT_ASSEMBLY_CONFIG.features,
+        shelves: {
+          ...DEFAULT_SHELVES,
+          adjustable: { ...DEFAULT_ADJUSTABLE_SHELVES, enabled: false },
+        },
+        drawers: {
+          ...DEFAULT_DRAWERS,
+          enabled: true,
+          count: 4,
+          pullHoles: { ...DEFAULT_DRAWER_PULLS, type: 'double' },
+        },
+      },
+      predrills: {
+        ...DEFAULT_ASSEMBLY_CONFIG.predrills,
+        slides: { ...DEFAULT_SLIDE_PREDRILLS, enabled: true },
+      },
+    }),
+  },
+  {
+    id: 'shop_storage',
+    name: 'Shop Storage',
+    description: '900×900×500mm, inset back, fixed dado shelves & countersinks',
+    config: mergeAssemblyConfig(DEFAULT_ASSEMBLY_CONFIG, {
+      globalBounds: { w: 900, h: 900, d: 500 },
+      backPanel: { ...DEFAULT_BACK_PANEL, type: 'inset' },
+      features: {
+        ...DEFAULT_ASSEMBLY_CONFIG.features,
+        shelves: {
+          ...DEFAULT_SHELVES,
+          adjustable: { ...DEFAULT_ADJUSTABLE_SHELVES, enabled: false },
+          fixed: { ...DEFAULT_FIXED_SHELVES, enabled: true, positions: [250, 500] },
+        },
+      },
+      predrills: {
+        ...DEFAULT_ASSEMBLY_CONFIG.predrills,
+        assembly: { ...DEFAULT_ASSEMBLY_PREDRILLS, enabled: true, countersink: true },
+      },
+    }),
+  },
+];
 
 // ============================================================================
 // Unit Conversion Helpers

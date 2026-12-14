@@ -2,12 +2,7 @@
  * Assembly Builder
  *
  * Main orchestrator that generates a complete assembly from configuration.
- * This is a pure function: (AssemblyConfig) => Assembly
- *
- * Per CODE_ETHOS:
- * - Functional Geometry: Geometry generation must be a pure function
- * - Top-Down Hierarchy: Carcass -> Internal Components -> Features
- * - CNC First: All geometry must account for the bitDiameter
+ * Pure function: (AssemblyConfig) => Assembly
  */
 
 import type {
@@ -15,19 +10,20 @@ import type {
   Assembly,
   Component,
   GlobalBounds,
+  CNCLayer,
 } from '../types';
+import { APP_VERSION, mergeAssemblyConfig } from '../types/constants';
 
 import {
-  generateCarcass,
   calculateInteriorBounds,
   validateCarcassConfig,
   generateLeftSidePanel,
   generateRightSidePanel,
+  generateTopPanel,
+  generateBottomPanel,
   generateToeKickPanel,
-  generateBackStretchers,
-  generateFrontStretchers,
 } from './carcass';
-
+import { generateBackStretchers, generateFrontStretchers } from './stretchers';
 import {
   generateBackPanel,
   generateBackPanelDado,
@@ -35,7 +31,6 @@ import {
   requiresDados,
   validateBackPanelConfig,
 } from './backPanel';
-
 import {
   generateShelves,
   generateSidePanelShelfHoles,
@@ -43,20 +38,13 @@ import {
   generateSidePanelFixedShelfDados,
   validateShelfConfig,
 } from './shelves';
-
-import {
-  generateDrawers,
-  validateDrawerConfig,
-} from './drawers';
-
+import { generateDrawers, validateDrawerConfig } from './drawers';
 import {
   generateDoors,
   generateSidePanelHingePlateHoles,
   validateDoorConfig,
 } from './doors';
-
-/** Current version of the assembly builder */
-const BUILDER_VERSION = '0.1.0';
+import { CNC_LAYER_ORDER, getLayerForHole } from './layers';
 
 /**
  * Validation result
@@ -68,34 +56,20 @@ export interface ValidationResult {
 }
 
 /**
- * Validate an assembly configuration
- *
+ * Validate an assembly configuration.
  * Returns all validation errors and warnings.
  */
 export function validateConfig(config: AssemblyConfig): ValidationResult {
-  const errors: string[] = [];
+  const errors: string[] = [
+    ...validateCarcassConfig(config),
+    ...validateBackPanelConfig(config),
+    ...validateShelfConfig(config),
+    ...validateDrawerConfig(config),
+    ...validateDoorConfig(config),
+  ];
   const warnings: string[] = [];
 
-  // Validate carcass
-  errors.push(...validateCarcassConfig(config));
-
-  // Validate back panel
-  errors.push(...validateBackPanelConfig(config));
-
-  // Validate shelves
-  errors.push(...validateShelfConfig(config));
-
-  // Validate drawers
-  errors.push(...validateDrawerConfig(config));
-
-  // Validate doors
-  errors.push(...validateDoorConfig(config));
-
-  // Check for conflicting features
-  const shelvesEnabled = ('adjustable' in config.features.shelves)
-    ? config.features.shelves.adjustable.enabled
-    : (config.features.shelves as { enabled?: boolean }).enabled;
-  if (shelvesEnabled && config.features.drawers.enabled) {
+  if (config.features.shelves.adjustable.enabled && config.features.drawers.enabled) {
     warnings.push(
       'Both shelves and drawers are enabled. ' +
         'Shelf pin holes will be generated but may interfere with drawer slides.'
@@ -110,17 +84,11 @@ export function validateConfig(config: AssemblyConfig): ValidationResult {
 }
 
 /**
- * Build a complete assembly from configuration
+ * Build a complete assembly from configuration.
  *
- * This is the main entry point for geometry generation.
- * It follows the DOCTIO hierarchy: Carcass -> Back Panel -> Internal Features
- *
- * @param config - The assembly configuration
- * @returns The complete assembly with all components
- * @throws Error if configuration is invalid
+ * Follows the DOCTIO hierarchy: Carcass -> Back Panel -> Internal Features
  */
 export function buildAssembly(config: AssemblyConfig): Assembly {
-  // Validate configuration first
   const validation = validateConfig(config);
   if (!validation.valid) {
     throw new Error(
@@ -128,252 +96,134 @@ export function buildAssembly(config: AssemblyConfig): Assembly {
     );
   }
 
-  const components: Component[] = [];
+  const components: Component[] = [
+    ...generateCarcassWithFeatures(config),
+  ];
 
-  // 1. Generate carcass (side panels, top, bottom)
-  const carcassComponents = generateCarcassWithFeatures(config);
-  components.push(...carcassComponents);
-
-  // 2. Generate back panel (if any)
   const backPanelComponent = generateBackPanel(config);
   if (backPanelComponent) {
     components.push(backPanelComponent);
   }
 
-  // 2b. Generate toe kick panel (if any)
   const toeKickComponent = generateToeKickPanel(config);
   if (toeKickComponent) {
     components.push(toeKickComponent);
   }
 
-  // 2c. Generate back stretchers (if any)
-  const stretcherComponents = generateBackStretchers(config);
-  components.push(...stretcherComponents);
-
-  // 2d. Generate front stretchers (if any)
-  const frontStretcherComponents = generateFrontStretchers(config);
-  components.push(...frontStretcherComponents);
-
-  // 3. Generate adjustable shelves
-  const shelves = generateShelves(config);
-  components.push(...shelves);
-
-  // 4. Generate drawers
-  const drawerComponents = generateDrawers(config);
-  components.push(...drawerComponents);
-
-  // 5. Generate doors
-  const doorComponents = generateDoors(config);
-  components.push(...doorComponents);
-
-  // Calculate interior bounds
-  const interiorBounds = calculateInteriorBounds(config);
+  components.push(
+    ...generateBackStretchers(config),
+    ...generateFrontStretchers(config),
+    ...generateShelves(config),
+    ...generateDrawers(config),
+    ...generateDoors(config)
+  );
 
   return {
     config,
     components,
-    interiorBounds,
+    interiorBounds: calculateInteriorBounds(config),
     metadata: {
       generatedAt: new Date().toISOString(),
-      version: BUILDER_VERSION,
+      version: APP_VERSION,
     },
   };
 }
 
 /**
- * Generate carcass components with all features applied
- *
- * Features include:
- * - Toe kick notches
- * - Shelf pin holes
- * - Back panel dados (if inset back)
+ * Generate carcass components with all side/top/bottom features applied.
  */
 function generateCarcassWithFeatures(config: AssemblyConfig): Component[] {
-  const components: Component[] = [];
-
-  // Generate base carcass panels
   let leftPanel = generateLeftSidePanel(config);
   let rightPanel = generateRightSidePanel(config);
 
-  // Add shelf pin holes to side panels (adjustable shelves)
-  const shelfConfig = config.features.shelves;
-  const adjustableEnabled = 'adjustable' in shelfConfig
-    ? shelfConfig.adjustable?.enabled
-    : (shelfConfig as any).enabled; // Legacy format fallback
+  const { shelves, doors } = config.features;
 
-  if (adjustableEnabled) {
-    const leftShelfHoles = generateSidePanelShelfHoles(config, 'left');
-    const rightShelfHoles = generateSidePanelShelfHoles(config, 'right');
-
+  if (shelves.adjustable.enabled) {
     leftPanel = {
       ...leftPanel,
-      features: [...leftPanel.features, ...leftShelfHoles],
+      features: [...leftPanel.features, ...generateSidePanelShelfHoles(config, 'left')],
     };
     rightPanel = {
       ...rightPanel,
-      features: [...rightPanel.features, ...rightShelfHoles],
+      features: [...rightPanel.features, ...generateSidePanelShelfHoles(config, 'right')],
     };
   }
 
-  // Add shelf runner holes to side panels
-  const runnerConfig = 'runners' in shelfConfig ? shelfConfig.runners : undefined;
-  if (runnerConfig?.enabled) {
-    const leftRunnerHoles = generateSidePanelRunnerHoles(config, 'left');
-    const rightRunnerHoles = generateSidePanelRunnerHoles(config, 'right');
-
+  if (shelves.runners.enabled) {
     leftPanel = {
       ...leftPanel,
-      features: [...leftPanel.features, ...leftRunnerHoles],
+      features: [...leftPanel.features, ...generateSidePanelRunnerHoles(config, 'left')],
     };
     rightPanel = {
       ...rightPanel,
-      features: [...rightPanel.features, ...rightRunnerHoles],
+      features: [...rightPanel.features, ...generateSidePanelRunnerHoles(config, 'right')],
     };
   }
 
-  // Add fixed shelf dados to side panels
-  const fixedConfig = 'fixed' in shelfConfig ? shelfConfig.fixed : undefined;
-  if (fixedConfig?.enabled && fixedConfig.positions.length > 0) {
-    const leftDados = generateSidePanelFixedShelfDados(config, 'left');
-    const rightDados = generateSidePanelFixedShelfDados(config, 'right');
-
+  if (shelves.fixed.enabled && shelves.fixed.positions.length > 0) {
     leftPanel = {
       ...leftPanel,
-      features: [...leftPanel.features, ...leftDados],
+      features: [...leftPanel.features, ...generateSidePanelFixedShelfDados(config, 'left')],
     };
     rightPanel = {
       ...rightPanel,
-      features: [...rightPanel.features, ...rightDados],
+      features: [...rightPanel.features, ...generateSidePanelFixedShelfDados(config, 'right')],
     };
   }
 
-  // Add hinge mounting plate holes if doors enabled
-  if (config.features.doors.enabled) {
+  if (doors.enabled) {
     const leftHingeHoles = generateSidePanelHingePlateHoles(config, 'left');
     const rightHingeHoles = generateSidePanelHingePlateHoles(config, 'right');
 
     if (leftHingeHoles.length > 0) {
-      leftPanel = {
-        ...leftPanel,
-        features: [...leftPanel.features, ...leftHingeHoles],
-      };
+      leftPanel = { ...leftPanel, features: [...leftPanel.features, ...leftHingeHoles] };
     }
     if (rightHingeHoles.length > 0) {
-      rightPanel = {
-        ...rightPanel,
-        features: [...rightPanel.features, ...rightHingeHoles],
-      };
+      rightPanel = { ...rightPanel, features: [...rightPanel.features, ...rightHingeHoles] };
     }
   }
 
-  // Add back panel dados if inset back
-  if (requiresDados(config)) {
-    const leftDado = generateBackPanelDado(config, 'left');
-    const rightDado = generateBackPanelDado(config, 'right');
-
+  const insetBack = requiresDados(config);
+  if (insetBack) {
     leftPanel = {
       ...leftPanel,
-      features: [...leftPanel.features, leftDado],
+      features: [...leftPanel.features, generateBackPanelDado(config, 'left')],
     };
     rightPanel = {
       ...rightPanel,
-      features: [...rightPanel.features, rightDado],
+      features: [...rightPanel.features, generateBackPanelDado(config, 'right')],
     };
   }
 
-  components.push(leftPanel);
-  components.push(rightPanel);
+  let topPanel = generateTopPanel(config);
+  let bottomPanel = generateBottomPanel(config);
 
-  // Generate top and bottom panels with dados if needed
-  const basicCarcass = generateCarcass(config);
-  const topPanel = basicCarcass.find((c) => c.role === 'top_panel')!;
-  const bottomPanel = basicCarcass.find((c) => c.role === 'bottom_panel')!;
-
-  if (requiresDados(config)) {
-    const topDado = generateHorizontalBackPanelDado(config, 'top');
-    const bottomDado = generateHorizontalBackPanelDado(config, 'bottom');
-
-    components.push({
+  if (insetBack) {
+    topPanel = {
       ...topPanel,
-      features: [...topPanel.features, topDado],
-    });
-    components.push({
+      features: [...topPanel.features, generateHorizontalBackPanelDado(config, 'top')],
+    };
+    bottomPanel = {
       ...bottomPanel,
-      features: [...bottomPanel.features, bottomDado],
-    });
-  } else {
-    components.push(topPanel);
-    components.push(bottomPanel);
+      features: [...bottomPanel.features, generateHorizontalBackPanelDado(config, 'bottom')],
+    };
   }
 
-  return components;
+  return [leftPanel, rightPanel, topPanel, bottomPanel];
 }
 
 /**
- * Recalculate component dimensions based on updated config
- *
- * Useful for real-time updates in the UI.
+ * Recalculate assembly based on partial config update.
  */
 export function recalculateAssembly(
   assembly: Assembly,
   newConfig: Partial<AssemblyConfig>
 ): Assembly {
-  const mergedConfig: AssemblyConfig = {
-    ...assembly.config,
-    ...newConfig,
-    globalBounds: {
-      ...assembly.config.globalBounds,
-      ...(newConfig.globalBounds || {}),
-    },
-    material: {
-      ...assembly.config.material,
-      ...(newConfig.material || {}),
-    },
-    machining: {
-      ...assembly.config.machining,
-      ...(newConfig.machining || {}),
-    },
-    backPanel: {
-      ...assembly.config.backPanel,
-      ...(newConfig.backPanel || {}),
-    },
-    features: {
-      shelves: {
-        ...assembly.config.features.shelves,
-        ...(newConfig.features?.shelves || {}),
-      },
-      drawers: {
-        ...assembly.config.features.drawers,
-        ...(newConfig.features?.drawers || {}),
-      },
-      doors: {
-        ...assembly.config.features.doors,
-        ...(newConfig.features?.doors || {}),
-      },
-      toeKick: {
-        ...assembly.config.features.toeKick,
-        ...(newConfig.features?.toeKick || {}),
-      },
-      carcassJoint: {
-        ...assembly.config.features.carcassJoint,
-        ...(newConfig.features?.carcassJoint || {}),
-      },
-      backStretchers: {
-        ...assembly.config.features.backStretchers,
-        ...(newConfig.features?.backStretchers || {}),
-      },
-      frontStretchers: {
-        ...assembly.config.features.frontStretchers,
-        ...(newConfig.features?.frontStretchers || {}),
-      },
-    },
-  };
-
-  return buildAssembly(mergedConfig);
+  return buildAssembly(mergeAssemblyConfig(assembly.config, newConfig));
 }
 
 /**
- * Get a summary of the assembly for display
+ * Get a summary of the assembly for display.
  */
 export function getAssemblySummary(assembly: Assembly): {
   totalComponents: number;
@@ -396,30 +246,25 @@ export function getAssemblySummary(assembly: Assembly): {
 }
 
 /**
- * Get components by layer for export
+ * Count CNC operations per layer across the entire assembly.
  */
-export function getComponentsByLayer(
-  assembly: Assembly
-): Record<string, Component[]> {
-  const byLayer: Record<string, Component[]> = {
-    OUTSIDE_CUT: [],
-    DRILL_5MM: [],
-    POCKET_DADO: [],
-  };
+export function getLayerFeatureCounts(assembly: Assembly): Record<CNCLayer, number> {
+  const counts = Object.fromEntries(
+    CNC_LAYER_ORDER.map((layer) => [layer, 0])
+  ) as Record<CNCLayer, number>;
 
   for (const component of assembly.components) {
-    byLayer[component.layer].push(component);
-
-    // Also categorize features
+    counts[component.layer]++;
     for (const feature of component.features) {
       if (feature.type === 'hole') {
-        // Holes go to DRILL layer
-        // (We'd create a virtual component for the hole)
+        counts[getLayerForHole(feature)]++;
+      } else if (feature.type === 'countersink') {
+        counts.COUNTERSINK++;
       } else if (feature.type === 'slot') {
-        // Slots go to POCKET_DADO layer
+        counts.POCKET_DADO++;
       }
     }
   }
 
-  return byLayer;
+  return counts;
 }

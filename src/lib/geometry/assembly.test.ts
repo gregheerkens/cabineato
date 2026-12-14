@@ -13,7 +13,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { buildAssembly, validateConfig } from './assembly';
-import { generateTopPanel, generateBottomPanel, calculateInteriorBounds } from './carcass';
+import { generateTopPanel, calculateInteriorBounds } from './carcass';
 import { generateSidePanelShelfHoles } from './shelves';
 import type { AssemblyConfig } from '../types';
 import { DEFAULT_ASSEMBLY_CONFIG } from '../types/constants';

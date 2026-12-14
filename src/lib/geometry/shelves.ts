@@ -35,6 +35,7 @@ import {
   SHELF_RUNNER_DEFAULTS,
 } from '../types/constants';
 import { calculateInteriorBounds } from './carcass';
+import { sidePanelX, calculateDrawerBottomPositions } from './predrills';
 
 /**
  * Generate shelf pin hole positions for a single column
@@ -137,10 +138,9 @@ export function generateSidePanelShelfHoles(
   const frontSetback = adjustable.frontSetback ?? SYSTEM_32.FRONT_SETBACK;
   const rearSetback = adjustable.rearSetback ?? SYSTEM_32.REAR_SETBACK;
 
-  // Holes are drilled on the inside face of the panel
-  // For a side panel lying flat, X is depth, Y is height
-  const frontColumnX = frontSetback;
-  const rearColumnX = d - rearSetback;
+  // Holes are drilled on the inside face of the panel (mirrored for right panel)
+  const frontColumnX = sidePanelX(frontSetback, d, side);
+  const rearColumnX = sidePanelX(d - rearSetback, d, side);
 
   // Generate front column holes
   const frontHoles = generateHoleColumn(startY, endY, frontColumnX);
@@ -181,7 +181,7 @@ export function generateSidePanelFixedShelfDados(
   side: 'left' | 'right'
 ): SlotFeature[] {
   const { globalBounds, material, features, secondaryMaterial } = config;
-  const { d, h } = globalBounds;
+  const { d } = globalBounds;
   const thickness = material.thickness;
 
   const fixedConfig = getFixedConfig(features.shelves);
@@ -201,9 +201,11 @@ export function generateSidePanelFixedShelfDados(
   const dadoDepth = fixedConfig.dadoDepth ?? DADO_DEFAULTS.MIN_DEPTH;
   const toeKickHeight = features.toeKick.enabled ? features.toeKick.height : 0;
 
-  // Front offset for dado (similar to shelf setback)
-  const frontOffset = 10; // 10mm from front
-  const rearOffset = 10; // 10mm from rear
+  // Front/rear offsets for dado (mirrored for right panel)
+  const frontOffset = 10;
+  const rearOffset = 10;
+  const startX = sidePanelX(frontOffset, d, side);
+  const endX = sidePanelX(d - rearOffset, d, side);
 
   for (const position of fixedConfig.positions) {
     // Position is specified as height from interior bottom
@@ -215,8 +217,8 @@ export function generateSidePanelFixedShelfDados(
       width: shelfThickness, // Width matches the shelf material thickness
       depth: dadoDepth,
       path: [
-        [frontOffset, dadoY],
-        [d - rearOffset, dadoY],
+        [Math.min(startX, endX), dadoY],
+        [Math.max(startX, endX), dadoY],
       ],
       purpose: 'fixed_shelf',
     };
@@ -224,36 +226,6 @@ export function generateSidePanelFixedShelfDados(
   }
 
   return slots;
-}
-
-/**
- * Calculate the Y positions of each drawer's bottom edge (for runner placement).
- * Returns one Y value per drawer.
- */
-function calculateDrawerBottomPositions(config: AssemblyConfig): number[] {
-  const { globalBounds, material, features } = config;
-  if (!features.drawers.enabled || features.drawers.count <= 0) {
-    return [];
-  }
-
-  const thickness = material.thickness;
-  const toeKickHeight = features.toeKick.enabled ? features.toeKick.height : 0;
-  const drawerCount = features.drawers.count;
-
-  // Interior height (same as calculateInteriorBounds)
-  const interiorHeight = globalBounds.h - 2 * thickness - toeKickHeight;
-
-  const drawerGap = 3;
-  const totalGaps = drawerCount - 1;
-  const heightForDrawers = interiorHeight - totalGaps * drawerGap;
-  const drawerFrontHeight = heightForDrawers / drawerCount;
-
-  const positions: number[] = [];
-  for (let i = 0; i < drawerCount; i++) {
-    const drawerBottomY = toeKickHeight + thickness + i * (drawerFrontHeight + drawerGap);
-    positions.push(drawerBottomY);
-  }
-  return positions;
 }
 
 /**
@@ -279,14 +251,18 @@ export function generateSidePanelRunnerHoles(
   const frontSetback = runnerConfig.frontSetback ?? SHELF_RUNNER_DEFAULTS.FRONT_SETBACK;
   const rearSetback = runnerConfig.rearSetback ?? SHELF_RUNNER_DEFAULTS.REAR_SETBACK;
   const holeDiameter = runnerConfig.holeDiameter ?? SHELF_RUNNER_DEFAULTS.HOLE_DIAMETER;
-  const holesPerRunner = runnerConfig.holesPerRunner ?? SHELF_RUNNER_DEFAULTS.HOLES_PER_RUNNER;
+  const holesPerRunner = Math.max(1, runnerConfig.holesPerRunner ?? SHELF_RUNNER_DEFAULTS.HOLES_PER_RUNNER);
 
   const runnerLength = d - frontSetback - rearSetback;
-  const holeSpacing = runnerLength / (holesPerRunner - 1);
+  const holeSpacing = holesPerRunner > 1 ? runnerLength / (holesPerRunner - 1) : 0;
 
   for (const drawerBottomY of drawerBottomPositions) {
     for (let i = 0; i < holesPerRunner; i++) {
-      const holeX = frontSetback + i * holeSpacing;
+      const frontDist =
+        holesPerRunner === 1
+          ? frontSetback + runnerLength / 2
+          : frontSetback + i * holeSpacing;
+      const holeX = sidePanelX(frontDist, d, side);
 
       holes.push({
         type: 'hole',

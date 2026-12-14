@@ -3,13 +3,16 @@
 /**
  * useAssembly Hook
  *
- * Manages assembly state and provides computed values.
+ * Manages assembly configuration state, localStorage persistence,
+ * validation, and memoized geometry generation.
  */
 
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo, useEffect } from 'react';
 import type { AssemblyConfig, Assembly } from '@/lib/types';
-import { DEFAULT_ASSEMBLY_CONFIG } from '@/lib/types';
+import { DEFAULT_ASSEMBLY_CONFIG, mergeAssemblyConfig } from '@/lib/types';
 import { buildAssembly, validateConfig, type ValidationResult } from '@/lib/geometry';
+
+const STORAGE_KEY = 'cabineato_config_v02';
 
 export interface UseAssemblyReturn {
   /** Current configuration */
@@ -18,9 +21,9 @@ export interface UseAssemblyReturn {
   assembly: Assembly | null;
   /** Validation result */
   validation: ValidationResult;
-  /** Update configuration */
+  /** Replace full configuration */
   setConfig: (config: AssemblyConfig) => void;
-  /** Update partial configuration */
+  /** Deep-merge partial configuration updates */
   updateConfig: (updates: Partial<AssemblyConfig>) => void;
   /** Reset to default configuration */
   resetConfig: () => void;
@@ -33,31 +36,58 @@ export interface UseAssemblyReturn {
 }
 
 /**
- * Hook for managing assembly state
+ * Hook for managing assembly state with safe client-side persistence.
  */
 export function useAssembly(
   initialConfig: AssemblyConfig = DEFAULT_ASSEMBLY_CONFIG
 ): UseAssemblyReturn {
   const [config, setConfigState] = useState<AssemblyConfig>(initialConfig);
+  const [hydrated, setHydrated] = useState(false);
 
-  // Validate and build assembly
+  // Hydrate saved config from localStorage after mount (avoids SSR mismatch)
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<AssemblyConfig>;
+        if (parsed && typeof parsed === 'object' && parsed.globalBounds) {
+          setConfigState(mergeAssemblyConfig(DEFAULT_ASSEMBLY_CONFIG, parsed));
+        }
+      }
+    } catch {
+      // Ignore corrupt localStorage entries
+    } finally {
+      setHydrated(true);
+    }
+  }, []);
+
+  // Persist config changes
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [config, hydrated]);
+
   const { assembly, validation } = useMemo(() => {
-    const validation = validateConfig(config);
+    const result = validateConfig(config);
 
-    let assembly: Assembly | null = null;
-    if (validation.valid) {
+    let built: Assembly | null = null;
+    if (result.valid) {
       try {
-        assembly = buildAssembly(config);
+        built = buildAssembly(config);
       } catch (error) {
         console.error('Failed to build assembly:', error);
-        validation.valid = false;
-        validation.errors.push(
+        result.valid = false;
+        result.errors.push(
           error instanceof Error ? error.message : 'Unknown error building assembly'
         );
       }
     }
 
-    return { assembly, validation };
+    return { assembly: built, validation: result };
   }, [config]);
 
   const setConfig = useCallback((newConfig: AssemblyConfig) => {
@@ -65,60 +95,16 @@ export function useAssembly(
   }, []);
 
   const updateConfig = useCallback((updates: Partial<AssemblyConfig>) => {
-    setConfigState((prev) => ({
-      ...prev,
-      ...updates,
-      globalBounds: {
-        ...prev.globalBounds,
-        ...(updates.globalBounds || {}),
-      },
-      material: {
-        ...prev.material,
-        ...(updates.material || {}),
-      },
-      machining: {
-        ...prev.machining,
-        ...(updates.machining || {}),
-      },
-      backPanel: {
-        ...prev.backPanel,
-        ...(updates.backPanel || {}),
-      },
-      features: {
-        shelves: {
-          ...prev.features.shelves,
-          ...(updates.features?.shelves || {}),
-        },
-        drawers: {
-          ...prev.features.drawers,
-          ...(updates.features?.drawers || {}),
-        },
-        doors: {
-          ...prev.features.doors,
-          ...(updates.features?.doors || {}),
-        },
-        toeKick: {
-          ...prev.features.toeKick,
-          ...(updates.features?.toeKick || {}),
-        },
-        carcassJoint: {
-          ...prev.features.carcassJoint,
-          ...(updates.features?.carcassJoint || {}),
-        },
-        backStretchers: {
-          ...prev.features.backStretchers,
-          ...(updates.features?.backStretchers || {}),
-        },
-        frontStretchers: {
-          ...prev.features.frontStretchers,
-          ...(updates.features?.frontStretchers || {}),
-        },
-      },
-    }));
+    setConfigState((prev) => mergeAssemblyConfig(prev, updates));
   }, []);
 
   const resetConfig = useCallback(() => {
     setConfigState(DEFAULT_ASSEMBLY_CONFIG);
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
   }, []);
 
   return {

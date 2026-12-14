@@ -15,7 +15,7 @@ import { NestingPanel } from '@/components/NestingPanel';
 import { SheetView } from '@/components/SheetView';
 import { useAssembly } from '@/hooks/useAssembly';
 import { useNesting } from '@/hooks/useNesting';
-import { formatAsInches } from '@/lib/types';
+import { formatAsInches, APP_VERSION } from '@/lib/types';
 
 // Dynamically import Preview3D to avoid SSR issues with Three.js
 const Preview3D = dynamic(() => import('@/components/Preview3D'), {
@@ -34,7 +34,8 @@ export default function Home() {
     config,
     assembly,
     setConfig,
-    isValid,
+    updateConfig,
+    resetConfig,
     errors,
     warnings,
   } = useAssembly();
@@ -57,7 +58,10 @@ export default function Home() {
       <header className="bg-white border-b border-gray-200">
         <div className="max-w-screen-2xl mx-auto px-4 py-4 flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-gray-900">Cabineato</h1>
+            <h1 className="text-2xl font-bold text-gray-900 flex items-baseline gap-2">
+              Cabineato
+              <span className="text-xs font-mono font-normal text-gray-400">v{APP_VERSION}</span>
+            </h1>
             <p className="text-sm text-gray-500">
               Parametric Cabinetry for CNC Workflows
             </p>
@@ -107,6 +111,8 @@ export default function Home() {
             <ParameterForm
               config={config}
               onChange={setConfig}
+              onUpdate={updateConfig}
+              onReset={resetConfig}
               showImperial={showImperial}
             />
           </div>
@@ -148,6 +154,7 @@ export default function Home() {
                     assembly={assembly}
                     selectedComponentId={selectedComponentId}
                     onSelectComponent={setSelectedComponentId}
+                    showImperial={showImperial}
                     className="w-full h-full"
                   />
                 ) : (
@@ -236,7 +243,12 @@ export default function Home() {
                   result={nestingResult}
                   showImperial={showImperial}
                 />
-                <CutList assembly={assembly} showImperial={showImperial} />
+                <CutList
+                  assembly={assembly}
+                  showImperial={showImperial}
+                  selectedComponentId={selectedComponentId}
+                  onSelectComponent={setSelectedComponentId}
+                />
               </>
             )}
           </div>

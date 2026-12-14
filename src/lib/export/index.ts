@@ -39,3 +39,5 @@ export {
   generateNestedDXFs,
   type NestedDXFFile,
 } from './nestedDxf';
+
+export { downloadFile } from './utils';
